@@ -59,15 +59,19 @@ export interface Extension {
     url: string,
     act: (page: Page) => Promise<void>,
   ) => Promise<Workflow>;
+  /** Closes the browser and starts it again with the same profile. */
+  restart: (closedFor: number) => Promise<Extension>;
   close: () => Promise<void>;
 }
 
 /** Starts Chromium with the built extension, exactly as it ships. */
 export async function launchExtension(
   options: LaunchOptions = {},
+  used?: string,
 ): Promise<Extension> {
   const dir = fileURLToPath(new URL("../../dist/extension", import.meta.url));
-  const profile = await mkdtemp(path.join(tmpdir(), "tabrote-profile-"));
+  const profile =
+    used ?? (await mkdtemp(path.join(tmpdir(), "tabrote-profile-")));
   const context = await chromium.launchPersistentContext(profile, {
     channel: process.env.CHANNEL ?? "chromium",
     args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
@@ -153,6 +157,11 @@ export async function launchExtension(
       const workflow = all.find((w) => !before.has(w.id));
       if (!workflow) throw new Error("Nothing was recorded");
       return workflow;
+    },
+    async restart(closedFor) {
+      await context.close();
+      await sleep(closedFor);
+      return launchExtension(options, profile);
     },
     async close() {
       await context.close();
