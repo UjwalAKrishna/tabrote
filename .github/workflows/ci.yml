@@ -45,3 +45,34 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sums-${{ matrix.os }}
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+  reproducible:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: sums
+      - name: The three systems must produce the same archive
+        run: |
+          cat sums/*/SHA256SUMS
+          cmp sums/sums-ubuntu-latest/SHA256SUMS sums/sums-windows-latest/SHA256SUMS
+          cmp sums/sums-ubuntu-latest/SHA256SUMS sums/sums-macos-latest/SHA256SUMS
+
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
