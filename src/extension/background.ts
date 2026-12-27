@@ -71,6 +71,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm.name.startsWith(ALARM)) return;
   const id = alarm.name.slice(ALARM.length);
   void (async () => {
+    await recovered;
     await setAlarm(id);
     if (!(await getWorkflows())[id]) return;
     if (!runner) runScheduled(id);
