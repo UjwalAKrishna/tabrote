@@ -1,0 +1,344 @@
+{
+  "extVersion": "1.29.9",
+  "name": "Automa sign up",
+  "icon": "riGlobalLine",
+  "table": [
+    {
+      "id": "col1",
+      "name": "field",
+      "type": "string"
+    }
+  ],
+  "version": "1.29.9",
+  "drawflow": {
+    "nodes": [
+      {
+        "id": "t",
+        "type": "BlockBasic",
+        "label": "trigger",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "type": "manual",
+          "interval": 60,
+          "parameters": [
+            {
+              "name": "email",
+              "defaultValue": "ada@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "n",
+        "type": "BlockBasic",
+        "label": "new-tab",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "url": "http://127.0.0.1:18800/form",
+          "updatePrevTab": false,
+          "active": true
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "g",
+        "type": "BlockGroup",
+        "label": "blocks-group",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "name": "Fill",
+          "blocks": [
+            {
+              "id": "forms",
+              "itemId": "a",
+              "data": {
+                "findBy": "cssSelector",
+                "selector": "#full-name",
+                "waitForSelector": true,
+                "waitSelectorTimeout": 2000,
+                "markEl": false,
+                "multiple": false,
+                "type": "text-field",
+                "value": "{{globalData@who}}",
+                "clearValue": true,
+                "description": "Name",
+                "disableBlock": false
+              }
+            },
+            {
+              "id": "forms",
+              "itemId": "b",
+              "data": {
+                "findBy": "xpath",
+                "selector": "//input[@type='email']",
+                "waitForSelector": false,
+                "waitSelectorTimeout": 5000,
+                "markEl": false,
+                "multiple": false,
+                "type": "text-field",
+                "value": "{{ variables@email }}",
+                "clearValue": true,
+                "disableBlock": false
+              }
+            },
+            {
+              "id": "forms",
+              "itemId": "c",
+              "data": {
+                "findBy": "cssSelector",
+                "selector": "select[name=plan]",
+                "waitForSelector": false,
+                "waitSelectorTimeout": 5000,
+                "markEl": false,
+                "multiple": false,
+                "type": "select",
+                "selectOptionBy": "value",
+                "value": "l",
+                "disableBlock": false
+              }
+            },
+            {
+              "id": "delay",
+              "itemId": "d",
+              "data": {
+                "time": "50",
+                "disableBlock": false
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "k",
+        "type": "BlockBasic",
+        "label": "forms",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "input[name=news]",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "type": "checkbox",
+          "selected": true
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "j",
+        "type": "BlockBasic",
+        "label": "javascript-code",
+        "data": {
+          "disableBlock": false,
+          "description": "Clean up",
+          "code": "alert(1)"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "c",
+        "type": "BlockBasic",
+        "label": "event-click",
+        "data": {
+          "disableBlock": false,
+          "description": "Send",
+          "findBy": "cssSelector",
+          "selector": "form button",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "onError": {
+            "enable": true,
+            "toDo": "continue",
+            "retry": false
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "x",
+        "type": "BlockBasic",
+        "label": "get-text",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "[data-testid=got-email]",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "assignVariable": true,
+          "variableName": "mail",
+          "saveData": false,
+          "regex": "",
+          "prefixText": "",
+          "suffixText": ""
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "y",
+        "type": "BlockBasic",
+        "label": "attribute-value",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "dd",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": true,
+          "action": "get",
+          "attributeName": "data-testid",
+          "saveData": true,
+          "dataColumn": "col1",
+          "assignVariable": false
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "z",
+        "type": "BlockElementExists",
+        "label": "element-exists",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "selector": "#result",
+          "findBy": "cssSelector",
+          "timeout": 500,
+          "tryCount": 2
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "note",
+        "type": "BlockNote",
+        "label": "note",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "note": "hello"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-t-n",
+        "source": "t",
+        "target": "n",
+        "sourceHandle": "t-output-1",
+        "targetHandle": "n-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-n-g",
+        "source": "n",
+        "target": "g",
+        "sourceHandle": "n-output-1",
+        "targetHandle": "g-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-g-k",
+        "source": "g",
+        "target": "k",
+        "sourceHandle": "g-output-1",
+        "targetHandle": "k-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-k-j",
+        "source": "k",
+        "target": "j",
+        "sourceHandle": "k-output-1",
+        "targetHandle": "j-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-j-c",
+        "source": "j",
+        "target": "c",
+        "sourceHandle": "j-output-1",
+        "targetHandle": "c-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-c-x",
+        "source": "c",
+        "target": "x",
+        "sourceHandle": "c-output-1",
+        "targetHandle": "x-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-x-y",
+        "source": "x",
+        "target": "y",
+        "sourceHandle": "x-output-1",
+        "targetHandle": "y-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-y-z",
+        "source": "y",
+        "target": "z",
+        "sourceHandle": "y-output-1",
+        "targetHandle": "z-input-1",
+        "type": "custom"
+      }
+    ],
+    "position": [0, 0],
+    "zoom": 1,
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    }
+  },
+  "settings": {},
+  "globalData": "{\"who\": \"Ada\", \"unused\": \"no\"}",
+  "description": "",
+  "includedWorkflows": {}
+}

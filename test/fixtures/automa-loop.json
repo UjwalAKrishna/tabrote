@@ -1,0 +1,320 @@
+{
+  "extVersion": "1.29.9",
+  "name": "Automa loop",
+  "icon": "riGlobalLine",
+  "table": [],
+  "version": "1.29.9",
+  "drawflow": {
+    "nodes": [
+      {
+        "id": "t",
+        "type": "BlockBasic",
+        "label": "trigger",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "type": "specific-day"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "f",
+        "type": "BlockBasic",
+        "label": "switch-to",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "#outer",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "windowType": "iframe"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "p",
+        "type": "BlockBasic",
+        "label": "event-click",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "iframe[name=inner] |> button",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "m",
+        "type": "BlockBasic",
+        "label": "switch-to",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "windowType": "main-window",
+          "selector": ""
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "s",
+        "type": "BlockBasic",
+        "label": "element-scroll",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "html",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "scrollIntoView": false,
+          "scrollY": 300
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "h",
+        "type": "BlockBasic",
+        "label": "press-key",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "keys": "Control+a",
+          "selector": ""
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "e",
+        "type": "BlockBasic",
+        "label": "press-key",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "keys": "Escape",
+          "selector": ""
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "u",
+        "type": "BlockBasic",
+        "label": "forms",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "#q",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false,
+          "type": "text-field",
+          "value": "{{loopData@rows.name}}"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "o",
+        "type": "BlockBasic",
+        "label": "event-click",
+        "data": {
+          "disableBlock": true,
+          "description": "",
+          "findBy": "cssSelector",
+          "selector": "#off",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "l",
+        "type": "BlockBasic",
+        "label": "loop-data",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "loopId": "rows",
+          "loopThrough": "custom-data",
+          "loopData": "[1,2]"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "i",
+        "type": "BlockBasic",
+        "label": "event-click",
+        "data": {
+          "disableBlock": false,
+          "description": "Inside",
+          "findBy": "cssSelector",
+          "selector": "#in",
+          "waitForSelector": false,
+          "waitSelectorTimeout": 5000,
+          "markEl": false,
+          "multiple": false
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "b",
+        "type": "BlockLoopBreakpoint",
+        "label": "loop-breakpoint",
+        "data": {
+          "disableBlock": false,
+          "description": "",
+          "loopId": "rows"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-t-f",
+        "source": "t",
+        "target": "f",
+        "sourceHandle": "t-output-1",
+        "targetHandle": "f-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-f-p",
+        "source": "f",
+        "target": "p",
+        "sourceHandle": "f-output-1",
+        "targetHandle": "p-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-p-m",
+        "source": "p",
+        "target": "m",
+        "sourceHandle": "p-output-1",
+        "targetHandle": "m-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-m-s",
+        "source": "m",
+        "target": "s",
+        "sourceHandle": "m-output-1",
+        "targetHandle": "s-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-s-h",
+        "source": "s",
+        "target": "h",
+        "sourceHandle": "s-output-1",
+        "targetHandle": "h-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-h-e",
+        "source": "h",
+        "target": "e",
+        "sourceHandle": "h-output-1",
+        "targetHandle": "e-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-e-u",
+        "source": "e",
+        "target": "u",
+        "sourceHandle": "e-output-1",
+        "targetHandle": "u-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-u-o",
+        "source": "u",
+        "target": "o",
+        "sourceHandle": "u-output-1",
+        "targetHandle": "o-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-o-l",
+        "source": "o",
+        "target": "l",
+        "sourceHandle": "o-output-1",
+        "targetHandle": "l-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-l-i",
+        "source": "l",
+        "target": "i",
+        "sourceHandle": "l-output-1",
+        "targetHandle": "i-input-1",
+        "type": "custom"
+      },
+      {
+        "id": "e-i-b",
+        "source": "i",
+        "target": "b",
+        "sourceHandle": "i-output-1",
+        "targetHandle": "b-input-1",
+        "type": "custom"
+      }
+    ],
+    "position": [0, 0],
+    "zoom": 1,
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    }
+  },
+  "settings": {},
+  "globalData": "{\n\t\"key\": \"value\"\n}",
+  "description": "",
+  "includedWorkflows": {}
+}
