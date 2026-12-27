@@ -1,0 +1,35 @@
+{
+  "name": "tabrote",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Record a browser task, replay it, run it over a CSV, and see why a step failed. No server, no account.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"test/unit/**/*.test.ts\"",
+    "test:e2e": "npm run build && node --test --test-concurrency=1 \"test/e2e/**/*.test.ts\"",
+    "demo": "npm run build && node scripts/demo/record.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UjwalAKrishna/tabrote.git"
+  },
+  "bugs": {
+    "url": "https://github.com/UjwalAKrishna/tabrote/issues"
+  },
+  "license": "MIT",
+  "author": "Ujwal A Krishna",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/chrome": "0.3.10",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2"
+  }
+}
