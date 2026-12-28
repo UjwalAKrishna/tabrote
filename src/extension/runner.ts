@@ -1,16 +1,31 @@
-import type { Command, RunOptions } from "../core/messages.ts";
-import type { Step, Workflow } from "../core/model.ts";
+import { describePasses } from "../core/describe.ts";
+import { loopsAround, nextAfter, pairs } from "../core/loops.ts";
+import type { Command, RecorderState, RunOptions } from "../core/messages.ts";
+import {
+  type Loop,
+  MAX_PASSES,
+  type Selector,
+  type Step,
+  type Target,
+  type Workflow,
+} from "../core/model.ts";
 import {
   type Diagnosis,
   diagnose,
+  type Item,
   type Live,
   outputColumns,
+  Records,
   type RowResult,
   type Run,
   type StepResult,
-  toRecords,
 } from "../core/run.ts";
-import { fillStep, missingInputs, type Values } from "../core/template.ts";
+import {
+  fillStep,
+  missingInputs,
+  type Values,
+  valuesOfPass,
+} from "../core/template.ts";
 import {
   act,
   findFrame,
@@ -41,6 +56,23 @@ class StepError extends Error {
     this.diagnosis = full;
   }
 }
+
+/** A loop that has been entered, as it was then. */
+interface Running {
+  loop: Loop;
+  index: number;
+  total: number;
+  /** For a loop over elements: where they are. */
+  item?: Omit<Item, "index">;
+  frames?: Selector[][];
+  /** Id of the loop whose element this one looks inside. */
+  within?: string;
+  /** Extracted values when the loop began. Each pass starts with them. */
+  before: Values;
+}
+
+/** What the page said about a step that worked. */
+type Outcome = Pick<StepResult, "used" | "values" | "passes" | "found">;
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -86,6 +118,7 @@ export class Runner {
       row: 0,
       rowCount: options.csv?.rows.length ?? 1,
       failedRows: 0,
+      passes: [],
       steps: [],
     };
   }
@@ -96,6 +129,16 @@ export class Runner {
   }
   get paused(): boolean {
     return this.live.phase === "paused";
+  }
+  /** What the page is told when the user chooses an element for the paused step. */
+  get choosing(): RecorderState {
+    const step = this.workflow.steps.find((s) => s.id === this.live.stepId);
+    const inner = this.running.findLast((r) => r.item);
+    return {
+      mode: step?.type === "loop" ? "pick-list" : "pick",
+      steps: 0,
+      ...(inner ? { item: { loop: inner.loop.id, index: inner.index } } : {}),
+    };
   }
 
   stop(reason = "Stopped."): void {
@@ -169,6 +212,10 @@ export class Runner {
         await chrome.windows.remove(this.windowId).catch(() => {});
       await saveRun(this.run).catch((error) => {
         console.error("The run could not be saved.", error);
+        this.run.status = "failed";
+        this.run.error = `The results could not be saved: ${messageOf(error)}`;
+        this.run.rows = [];
+        return saveRun(this.run).catch(() => {});
       });
       await setSession({ live: undefined });
     }
@@ -226,19 +273,35 @@ export class Runner {
     return setSession({ live: this.live });
   }
 
+  /** The state of one run through the steps. */
+  private running: Running[] = [];
+  private extracted: Values = {};
+  private records = new Records();
+  private passesUsed = 0;
+  /** Results of earlier passes, added up for each step. */
+  private tally = new Map<
+    string,
+    { runs: number; ignored: number; used: number }
+  >();
+
   private async runRow(given: Values): Promise<RowResult> {
     const results = this.live.steps;
-    const extracted: Values = {};
+    this.running = [];
+    this.live.passes = [];
+    this.extracted = {};
+    this.records = new Records();
+    this.passesUsed = 0;
+    this.tally.clear();
     const finish = (status: RowResult["status"], error?: string): RowResult => {
       const notable =
         !this.options.csv ||
         status !== "ok" ||
-        results.some((r) => r.used || r.status !== "ok");
+        results.some((r) => r.used || r.ignored || r.status !== "ok");
       return {
         input: {},
         status,
         ...(error ? { error } : {}),
-        records: toRecords(this.workflow.steps, results),
+        records: this.records.all(),
         steps: notable ? results.map(({ values: _, ...rest }) => rest) : [],
       };
     };
@@ -250,37 +313,51 @@ export class Runner {
         this.throwIfStopped();
         let step = this.workflow.steps[index];
         if (!step) break;
+        if (step.type === "end") {
+          index = this.endPass(index);
+          continue;
+        }
         this.live.stepId = step.id;
         if (
           !asked &&
           this.options.debug &&
           (this.stepping || this.breakpoints.has(step.id))
         ) {
-          const command = await this.pause(this.values(given, extracted));
+          const command = await this.pause(this.values(given));
           [index, step] = await this.reload(index, step.id);
           if (!step) break;
+          if (step.type === "end") continue;
           if (command === "skip") {
             results.push({ stepId: step.id, status: "skipped", ms: 0 });
-            index++;
+            index = nextAfter(this.workflow.steps, index);
             continue;
           }
         }
         asked = false;
-        const result = await this.runStep(step, this.values(given, extracted));
+        const values = this.values(given);
+        const result = await this.runStep(step, values);
         // A stopped step has no outcome of its own.
         this.throwIfStopped();
-        results[results.length - 1] = result;
-        if (result.status === "ok" && step.type === "extract")
-          extracted[step.column] = result.values?.[0] ?? "";
-        if (result.status !== "failed") {
+        results[results.length - 1] = this.withTally(result);
+        if (result.status === "ok") {
+          if (step.type === "extract") {
+            this.extracted[step.column] = result.values?.[0] ?? "";
+            this.records.add(step, result.values ?? []);
+          }
+          if (step.type === "loop") this.enterLoop(step, result, values);
           index++;
           continue;
         }
-        const error = `Step ${index + 1}: ${result.diagnosis?.summary ?? "failed"}`;
+        if (result.status === "ignored") {
+          index = nextAfter(this.workflow.steps, index);
+          continue;
+        }
+        const passes = describePasses(this.live.passes);
+        const error = `Step ${index + 1}${passes && ` (${passes})`}: ${result.diagnosis?.summary ?? "failed"}`;
         if (!this.options.debug) return finish("failed", error);
-        const command = await this.pause(this.values(given, extracted));
+        const command = await this.pause(this.values(given));
         [index, step] = await this.reload(index, step.id);
-        if (command === "skip") index++;
+        if (command === "skip") index = nextAfter(this.workflow.steps, index);
         else asked = true;
         // Every other command tries the step again, with whatever was changed in it.
       }
@@ -291,11 +368,96 @@ export class Runner {
     }
   }
 
-  private values(given: Values, extracted: Values): Values {
+  private values(given: Values): Values {
     const stored = this.workflow.inputs.flatMap((i) =>
       i.value === undefined ? [] : [[i.name, i.value] as const],
     );
-    return { ...Object.fromEntries(stored), ...given, ...extracted };
+    return Object.assign(
+      Object.fromEntries(stored),
+      given,
+      this.extracted,
+      ...this.running.map(({ loop, index }) => valuesOfPass(loop, index)),
+    );
+  }
+
+  private enterLoop(loop: Loop, result: StepResult, values: Values): void {
+    const total = result.passes ?? 0;
+    this.passesUsed += total;
+    const filled = fillStep(loop, values) as Loop;
+    this.running.push({
+      loop,
+      index: 0,
+      total,
+      before: { ...this.extracted },
+      ...(filled.over === "elements"
+        ? {
+            item: {
+              loop: loop.id,
+              selectors: filled.target.selectors,
+              count: result.found ?? total,
+            },
+            ...(filled.target.frames ? { frames: filled.target.frames } : {}),
+            ...(filled.target.within ? { within: filled.target.within } : {}),
+          }
+        : {}),
+    });
+    this.records.enterPass();
+    this.showPasses();
+  }
+
+  /** At the end of a loop: the step that comes next. */
+  private endPass(index: number): number {
+    const { steps } = this.workflow;
+    const start = [...(pairs(steps) ?? [])].find(
+      ([, end]) => end === index,
+    )?.[0];
+    const current = this.running.at(-1);
+    // The user can move a step into a loop that was never entered.
+    if (!current || start === undefined || steps[start]?.id !== current.loop.id)
+      return index + 1;
+    this.records.leavePass();
+    current.index++;
+    if (current.index >= current.total) {
+      this.running.pop();
+      this.showPasses();
+      return index + 1;
+    }
+    // Nothing of the last pass may be taken for a value of this one.
+    this.extracted = { ...current.before };
+    this.records.enterPass();
+    const inside = new Set(steps.slice(start + 1, index).map((s) => s.id));
+    const kept = this.live.steps.filter((r) => !inside.has(r.stepId));
+    this.live.steps.splice(0, this.live.steps.length, ...kept);
+    this.showPasses();
+    return start + 1;
+  }
+
+  private showPasses(): void {
+    this.live.passes = this.running.map(({ loop, index, total }) => ({
+      stepId: loop.id,
+      pass: index + 1,
+      total,
+    }));
+  }
+
+  /** Adds up what a step inside a loop did in all passes so far. */
+  private withTally(result: StepResult): StepResult {
+    if (this.running.length === 0 || result.status === "failed") return result;
+    const sum = this.tally.get(result.stepId) ?? {
+      runs: 0,
+      ignored: 0,
+      used: 0,
+    };
+    sum.runs++;
+    if (result.status === "ignored") sum.ignored++;
+    if (result.used) sum.used = result.used;
+    this.tally.set(result.stepId, sum);
+    return {
+      ...result,
+      runs: sum.runs,
+      ...(sum.ignored > 0 ? { ignored: sum.ignored } : {}),
+      ...(sum.used > 0 ? { used: sum.used } : {}),
+    };
   }
 
   /** Reads the workflow again, because it can be edited during a pause. */
@@ -307,6 +469,15 @@ export class Runner {
     this.run.outputColumns = outputColumns(this.workflow.steps);
     const found = this.workflow.steps.findIndex((s) => s.id === stepId);
     const next = found < 0 ? index : found;
+    // Loops that are no longer around the step have ended.
+    const around = loopsAround(this.workflow.steps, next).map(
+      (i) => this.workflow.steps[i]?.id,
+    );
+    const left = this.running.findIndex((r, i) => r.loop.id !== around[i]);
+    if (left >= 0) {
+      for (const _ of this.running.splice(left)) this.records.leavePass();
+      this.showPasses();
+    }
     return [next, this.workflow.steps[next]];
   }
 
@@ -336,10 +507,12 @@ export class Runner {
     try {
       const filled = fillStep(step, values);
       const target = "target" in filled ? filled.target : undefined;
-      const place = await findFrame(this.tab, target);
+      if (!target) return;
+      const { within, frames } = this.surroundings(target);
+      const place = await findFrame(this.tab, frames);
       if (!("frameId" in place)) return;
       this.marked = { tabId: this.tab, frameId: place.frameId };
-      await act(this.tab, place.frameId, "highlight", target, 1000);
+      await act(this.tab, place.frameId, "highlight", { target, within }, 1000);
     } catch {
       this.marked = undefined;
     }
@@ -350,6 +523,33 @@ export class Runner {
     const { tabId, frameId } = this.marked;
     this.marked = undefined;
     await act(tabId, frameId, "highlight", undefined, 1000).catch(() => {});
+  }
+
+  /** The loop elements a target looks inside, and the iframes to walk through first. */
+  private surroundings(target: Target | undefined): {
+    within: Item[];
+    frames: Target | undefined;
+  } {
+    if (!target?.within) return { within: [], frames: target };
+    const within: Item[] = [];
+    let frames = target;
+    for (let id: string | undefined = target.within; id !== undefined; ) {
+      const outer = this.running.find((r) => r.loop.id === id);
+      if (!outer?.item)
+        throw new StepError(
+          "The step looks inside the element of a loop, but it is not in that loop. Choose where to look in the step.",
+        );
+      within.unshift({ ...outer.item, index: outer.index });
+      frames = {
+        selectors: [],
+        ...(outer.frames ? { frames: outer.frames } : {}),
+        ...(outer.loop.over === "elements" && outer.loop.target.first
+          ? { first: true }
+          : {}),
+      };
+      id = outer.within;
+    }
+    return { within, frames };
   }
 
   private throwIfStopped(): void {
@@ -376,10 +576,7 @@ export class Runner {
     }
   }
 
-  private async perform(
-    template: Step,
-    values: Values,
-  ): Promise<{ used?: number; values?: string[] }> {
+  private async perform(template: Step, values: Values): Promise<Outcome> {
     const step = fillStep(template, values);
     const timeout =
       step.timeoutMs ??
@@ -407,17 +604,33 @@ export class Runner {
         await this.settle(deadline);
         return {};
       }
+      case "loop":
+        return this.beginLoop(step, deadline);
       default:
         return this.inPage(step, deadline);
     }
   }
 
+  private async beginLoop(loop: Loop, deadline: number): Promise<Outcome> {
+    let outcome: Outcome = {};
+    let passes: number;
+    if (loop.over === "elements") {
+      outcome = await this.inPage(loop, deadline);
+      passes = Math.min(outcome.found ?? 0, loop.max ?? Infinity);
+    } else passes = loop.over === "count" ? loop.times : loop.table.rows.length;
+    if (passes === 0) throw new StepError("No CSV is attached to this loop.");
+    const all = this.passesUsed + passes;
+    if (all > MAX_PASSES)
+      throw new StepError(
+        `With this loop the run would make ${all} passes. The limit is ${MAX_PASSES}.`,
+      );
+    return { ...outcome, passes };
+  }
+
   /** Tries a step in the page until it works or the time is up. */
-  private async inPage(
-    step: Step,
-    deadline: number,
-  ): Promise<{ used?: number; values?: string[] }> {
+  private async inPage(step: Step, deadline: number): Promise<Outcome> {
     const target = "target" in step ? step.target : undefined;
+    const { within, frames } = this.surroundings(target);
     let problem: Diagnosis = {
       summary: "The page did not become ready.",
       selectors: [],
@@ -426,7 +639,7 @@ export class Runner {
       this.throwIfStopped();
       const limit = Math.max(3000, deadline - Date.now());
       try {
-        const place = await findFrame(this.tab, target);
+        const place = await findFrame(this.tab, frames);
         if ("missing" in place) {
           const inner = diagnose(place.selectors, place.missing);
           problem = {
@@ -438,15 +651,16 @@ export class Runner {
             this.tab,
             place.frameId,
             "attempt",
-            step,
+            { step, within },
             limit,
           );
           if (attempt.ok) {
-            if (!/^(extract|waitFor|scroll)$/.test(step.type))
+            if (!/^(extract|waitFor|scroll|loop)$/.test(step.type))
               await this.settle(deadline);
             return {
               ...(target ? { used: attempt.used } : {}),
               ...(attempt.values ? { values: attempt.values } : {}),
+              ...(attempt.count ? { found: attempt.count } : {}),
             };
           }
           problem = diagnose(target?.selectors ?? [], attempt);

@@ -4,11 +4,14 @@ import type { RecorderEvent } from "./recording.ts";
 import type { Live } from "./run.ts";
 import type { Values } from "./template.ts";
 
-export type RecorderMode = "record" | "extract" | "list" | "pick" | "off";
+export type RecorderMode =
+  "record" | "extract" | "list" | "pick" | "pick-list" | "off";
 
 export interface RecorderState {
   mode: RecorderMode;
   steps: number;
+  /** While choosing: the loop element around the step. */
+  item?: { loop: string; index: number };
 }
 
 /** From the code in a page to the worker. */
@@ -16,7 +19,7 @@ export type PageMessage =
   | { from: "page"; type: "hello" }
   | { from: "page"; type: "event"; event: RecorderEvent }
   | { from: "page"; type: "mode"; mode: RecorderMode }
-  | { from: "page"; type: "picked"; selectors: Selector[] }
+  | { from: "page"; type: "picked"; selectors: Selector[]; within?: string }
   | { from: "page"; type: "stop" };
 
 /** From the worker to the code in a page. */

@@ -41,12 +41,12 @@ Do not use other products' names in the title or the keywords.
 | r/chrome_extensions, r/automation | after a store listing | Read the rules on self-promotion first. One chore, start to end, as a short video. |
 | r/QualityAssurance | after a store listing | From recording to Playwright script, with fallback selectors |
 | dev.to or a blog | the week after | How an extension can tell that an element is covered, disabled or in the wrong frame |
-| Threads by people leaving Automa | when they come up | Answer the question, say that you are the author, and say that loops do not convert |
+| Threads by people leaving Automa | when they come up | Answer the question, say that you are the author, and say that conditions, custom JavaScript and loops over spreadsheets do not convert |
 
 ## Watch
 
 - Issues with exported Automa files: real files are the best way to improve the importer.
 - Sites that ignore scripted events. Collect which ones before thinking about the `debugger` permission.
-- Requests for loops. This is the most common reason an Automa workflow does not convert.
+- Requests for custom JavaScript. This is the most common reason an Automa workflow does not convert.
 
 There are no usage numbers, because the extension does not report any. Use store statistics, stars and issues.

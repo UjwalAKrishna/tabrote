@@ -1,6 +1,7 @@
 import {
   FormatError,
   isWebUrl,
+  type Loop,
   type Selector,
   type Step,
   type Target,
@@ -99,12 +100,38 @@ function namesIn(step: Step): string[] {
   );
 }
 
-/** Names a run has to supply: used by a step and not extracted by an earlier one. */
+/** Names that have a value inside a loop. */
+function namesOfLoop(loop: Loop): string[] {
+  return [
+    ...(loop.over === "rows" ? loop.table.columns : []),
+    ...(loop.name === undefined ? [] : [loop.name]),
+  ];
+}
+
+/** What a loop provides in one pass, counted from 0. */
+export function valuesOfPass(loop: Loop, index: number): Values {
+  const values: Values = {};
+  if (loop.over === "rows")
+    for (const [i, column] of loop.table.columns.entries())
+      values[column] = loop.table.rows[index]?.[i] ?? "";
+  if (loop.name !== undefined)
+    values[loop.name] = String(
+      index + (loop.over === "count" ? (loop.from ?? 1) : 1),
+    );
+  return values;
+}
+
+/** Names a run has to supply: used by a step, and given neither by an earlier one nor by a loop. */
 export function neededInputs(workflow: Pick<Workflow, "steps">): string[] {
   const known = new Set<string>();
   const needed = new Set<string>();
+  const loops: string[][] = [];
   for (const step of workflow.steps) {
-    for (const name of namesIn(step)) if (!known.has(name)) needed.add(name);
+    for (const name of namesIn(step))
+      if (!known.has(name) && !loops.some((names) => names.includes(name)))
+        needed.add(name);
+    if (step.type === "loop") loops.push(namesOfLoop(step));
+    if (step.type === "end") loops.pop();
     if (step.type === "extract") known.add(step.column);
   }
   return [...needed];

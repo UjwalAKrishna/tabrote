@@ -7,6 +7,7 @@ import {
   fillUrl,
   missingInputs,
   neededInputs,
+  valuesOfPass,
 } from "../../src/core/template.ts";
 
 test("placeholders are replaced once, not again in the value", () => {
@@ -67,4 +68,34 @@ test("inputs are what earlier steps do not extract", () => {
   });
   assert.deepEqual(neededInputs(workflow), ["a", "b", "late"]);
   assert.deepEqual(missingInputs(workflow), ["a", "late"]);
+});
+
+test("a loop supplies its columns and its number, but only inside", () => {
+  const target = { selectors: [{ kind: "css", value: "p" }] };
+  const use = (value: string) => ({ type: "type", target, value });
+  const workflow = parseWorkflow({
+    name: "x",
+    steps: [
+      {
+        type: "loop",
+        over: "rows",
+        name: "n",
+        table: { columns: ["a", "b"], rows: [["1", "2"]] },
+      },
+      use("{{a}}{{n}}{{c}}"),
+      { type: "end" },
+      use("{{b}}"),
+    ],
+  });
+  assert.deepEqual(neededInputs(workflow), ["c", "b"]);
+  const [loop] = workflow.steps;
+  assert.ok(loop?.type === "loop");
+  assert.deepEqual(valuesOfPass(loop, 0), { a: "1", b: "2", n: "1" });
+  assert.deepEqual(
+    valuesOfPass(
+      { id: "l", type: "loop", over: "count", times: 3, from: 5, name: "i" },
+      2,
+    ),
+    { i: "7" },
+  );
 });

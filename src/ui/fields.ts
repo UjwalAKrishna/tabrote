@@ -1,20 +1,36 @@
+import type { Table } from "../core/csv.ts";
 import { STEP_NAMES } from "../core/describe.ts";
 import type {
+  Loop,
+  LoopTable,
   Selector,
   SelectorKind,
   Step,
   StepType,
   Target,
 } from "../core/model.ts";
+import { MAX_PASSES } from "../core/model.ts";
 import { button, h } from "./dom.ts";
 
 export type Change = (step: Step) => void;
+
+/** What a form needs to know about the rest of the workflow. */
+export interface Around {
+  /** Loops over elements around the step: id and name for the user. */
+  loops: [id: string, name: string][];
+  pickCsv: (use: (table: Table) => void) => void;
+}
+
+/** The step types a user can choose. The end of a loop comes with the loop. */
+export const CHOICES = Object.fromEntries(
+  Object.entries(STEP_NAMES).filter(([type]) => type !== "end"),
+) as Record<Exclude<StepType, "end">, string>;
 
 const EMPTY_TARGET: Target = { selectors: [{ kind: "css", value: "body" }] };
 
 /** A new step, or an existing one turned into another type with its element kept. */
 export function convertStep(
-  type: StepType,
+  type: Exclude<StepType, "end">,
   from: Pick<Step, "id"> & Partial<Step>,
 ): Step {
   const old = "target" in from && from.target ? from.target : EMPTY_TARGET;
@@ -48,6 +64,8 @@ export function convertStep(
       return { ...base, type };
     case "tab":
       return { ...base, type, index: 1 };
+    case "loop":
+      return { ...base, type, over: "elements", target: old };
   }
 }
 
@@ -204,17 +222,37 @@ function selectorList(
   );
 }
 
-function targetFields(target: Target, save: (target: Target) => void) {
+function targetFields(
+  target: Target,
+  save: (target: Target) => void,
+  loops: Around["loops"],
+  every: boolean,
+) {
   const frames = target.frames ?? [];
+  const { within } = target;
+  const places: [string, string][] = [["", "the whole page"], ...loops];
+  if (within !== undefined && !loops.some(([id]) => id === within))
+    places.push([within, "a loop that is not around this step"]);
   return h(
     "fieldset",
     {},
-    h("legend", { text: "Element" }),
+    h("legend", { text: every ? "Elements" : "Element" }),
+    places.length > 1 &&
+      field(
+        "Look in",
+        choice(within ?? "", places, (id) => {
+          const { within: _, frames: __, ...rest } = target;
+          save(id === "" ? rest : { ...rest, within: id });
+        }),
+        ":scope as a CSS selector is the loop element itself.",
+      ),
     h("p", {
       class: "quiet",
-      text: target.first
-        ? "Tried in order. The first selector with a visible match is used."
-        : "Tried in order. A selector counts only if it matches exactly one element.",
+      text: every
+        ? "Tried in order. The loop goes through all matches of the first selector that has any."
+        : target.first
+          ? "Tried in order. The first selector with a visible match is used."
+          : "Tried in order. A selector counts only if it matches exactly one element.",
     }),
     selectorList(
       target.selectors,
@@ -232,19 +270,133 @@ function targetFields(target: Target, save: (target: Target) => void) {
         `Iframe ${i + 1}`,
       ),
     ]),
-    toggle(
-      "Use the first match when there are several",
-      target.first === true,
-      (on) => {
-        const { first: _, ...rest } = target;
-        save(on ? { ...rest, first: true } : rest);
-      },
-    ),
+    !every &&
+      toggle(
+        "Use the first match when there are several",
+        target.first === true,
+        (on) => {
+          const { first: _, ...rest } = target;
+          save(on ? { ...rest, first: true } : rest);
+        },
+      ),
   );
 }
 
+/** Keeps what the kinds of loop have in common. */
+function convertLoop(over: Loop["over"], loop: Loop): Loop {
+  const base = {
+    id: loop.id,
+    type: loop.type,
+    ...(loop.note ? { note: loop.note } : {}),
+    ...(loop.timeoutMs !== undefined ? { timeoutMs: loop.timeoutMs } : {}),
+    ...(loop.optional ? { optional: true } : {}),
+    ...(loop.name !== undefined ? { name: loop.name } : {}),
+  };
+  if (over === "elements") return { ...base, over, target: EMPTY_TARGET };
+  if (over === "count") return { ...base, over, times: 5 };
+  return { ...base, over, table: { columns: [], rows: [] } };
+}
+
+const toLoopTable = ({ columns, rows }: Table): LoopTable => ({
+  columns,
+  rows: rows.map((row) => columns.map((name) => row[name] ?? "")),
+});
+
+function loopFields(loop: Loop, change: Change, around: Around) {
+  const own = [
+    field(
+      "Repeat for",
+      choice<Loop["over"]>(
+        loop.over,
+        {
+          elements: "every matching element",
+          count: "a number of times",
+          rows: "every row of a CSV file",
+        },
+        (over) => change(convertLoop(over, loop)),
+      ),
+      "The steps down to the end of the loop are repeated.",
+    ),
+  ];
+  if (loop.over === "count") {
+    const { from, ...rest } = loop;
+    own.push(
+      field(
+        "Times",
+        numberInput(
+          loop.times,
+          (times) => change({ ...loop, times: times ?? 1 }),
+          {
+            min: 1,
+            max: MAX_PASSES,
+            required: true,
+          },
+        ),
+      ),
+      field(
+        "Count from",
+        numberInput(from ?? 1, (n) =>
+          change(n === undefined || n === 1 ? rest : { ...rest, from: n }),
+        ),
+      ),
+    );
+  }
+  if (loop.over === "elements") {
+    const { max, ...rest } = loop;
+    own.push(
+      field(
+        "At most",
+        numberInput(
+          max,
+          (n) => change(n === undefined ? rest : { ...rest, max: n }),
+          { min: 1, max: MAX_PASSES, placeholder: "all" },
+        ),
+        `A run stops with an error rather than make more than ${MAX_PASSES} passes.`,
+      ),
+    );
+  }
+  if (loop.over === "rows") {
+    const { columns, rows } = loop.table;
+    own.push(
+      h(
+        "div",
+        { class: "field" },
+        h("p", {
+          text:
+            rows.length === 0
+              ? "No CSV attached."
+              : `${rows.length} ${rows.length === 1 ? "row" : "rows"}. Use ${columns.map((c) => `{{${c}}}`).join(", ")} in the steps of the loop.`,
+        }),
+        button(rows.length === 0 ? "Attach CSV" : "Replace CSV", () =>
+          around.pickCsv((table) =>
+            change({ ...loop, table: toLoopTable(table) }),
+          ),
+        ),
+        h("small", {
+          text: "The rows are saved in the workflow, unencrypted, and are part of its exports.",
+        }),
+      ),
+    );
+  }
+  own.push(
+    field(
+      "Name for the pass number",
+      textInput(loop.name ?? "", (name) => {
+        const { name: _, ...rest } = loop;
+        change(name.trim() ? { ...rest, name } : rest);
+      }),
+      "Optional. With the name n, {{n}} is the number inside the loop.",
+    ),
+  );
+  return own;
+}
+
 /** The form for one step. */
-export function stepForm(step: Step, change: Change): HTMLElement {
+export function stepForm(
+  step: Exclude<Step, { type: "end" }>,
+  change: Change,
+  around: Around,
+): HTMLElement {
   const own: HTMLElement[] = [];
   const PLACEHOLDER = "{{name}} inserts an input or a CSV column.";
   switch (step.type) {
@@ -331,6 +483,9 @@ export function stepForm(step: Step, change: Change): HTMLElement {
         }),
       );
       break;
+    case "loop":
+      own.push(...loopFields(step, change, around));
+      break;
     case "wait":
       own.push(
         field(
@@ -373,7 +528,12 @@ export function stepForm(step: Step, change: Change): HTMLElement {
   const target = "target" in step ? step.target : undefined;
   if (target)
     own.push(
-      targetFields(target, (next) => change({ ...step, target: next } as Step)),
+      targetFields(
+        target,
+        (next) => change({ ...step, target: next } as Step),
+        around.loops,
+        step.type === "loop",
+      ),
     );
   else if (step.type === "press" || step.type === "scroll")
     own.push(
@@ -391,7 +551,7 @@ export function stepForm(step: Step, change: Change): HTMLElement {
     { class: "form" },
     field(
       "Action",
-      choice(step.type, STEP_NAMES, (type) => change(convertStep(type, step))),
+      choice(step.type, CHOICES, (type) => change(convertStep(type, step))),
     ),
     ...own,
     h(

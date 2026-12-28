@@ -170,14 +170,14 @@ await (await find(page, [[
     <div class="split" data-reveal>
       <div>
         <h2 id="automa-title">Coming from Automa?</h2>
-        <p>Import the JSON file that Automa exports. tabrote converts one straight path of clicks, form fields, key presses, delays, text and attribute reads, scrolling to an element, iframe switches and new tabs.</p>
-        <p>Loops, conditions, custom JavaScript, Google Sheets and other blocks are not converted. You get the full list before anything is saved.</p>
+        <p>Import the JSON file that Automa exports. tabrote converts one straight path of clicks, form fields, key presses, delays, text and attribute reads, scrolling to an element, iframe switches and new tabs, and loops over elements, numbers or a list written into the block.</p>
+        <p>Conditions, loops over spreadsheets or variables, custom JavaScript, Google Sheets and other blocks are not converted. You get the full list before anything is saved.</p>
       </div>
       <div class="glass list" aria-label="Example of an import preview">
         <p><b>2 blocks not converted</b></p>
         <ul>
           <li><code>javascript-code</code> &ldquo;Clean up&rdquo; has no equivalent step</li>
-          <li><code>loop-data</code> loops and conditions are not supported</li>
+          <li><code>conditions</code> conditions are not supported</li>
         </ul>
       </div>
     </div>
@@ -201,7 +201,7 @@ await (await find(page, [[
         <h3>Limits</h3>
         <ul>
           <li>Replayed clicks and keys are script events. Some sites ignore those, and tabrote does not try to hide them</li>
-          <li>No file uploads, drag and drop, loops or custom JavaScript</li>
+          <li>No file uploads, drag and drop, conditions or custom JavaScript</li>
           <li>No CAPTCHA handling</li>
           <li>Chrome and Edge only</li>
         </ul>

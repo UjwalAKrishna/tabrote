@@ -139,14 +139,13 @@ export function describeElement(
 }
 
 /**
- * A selector for the whole list an element belongs to: the path to it, without the position of
- * the nearest repeated ancestor. Table cells keep theirs, so that a column stays a column.
+ * Path steps in which the nearest repeated ancestor has no position, so that they lead to the
+ * whole list. Table cells keep theirs, so that a column stays a column.
  */
-export function describeList(element: Element): Selector[] {
-  const elements = chain(element);
+function listSteps(elements: Element[], isRoot: (i: number) => boolean) {
   const repeated = elements.findLastIndex(
     (el, i) =>
-      i > 0 &&
+      !isRoot(i) &&
       !/^(td|th)$/.test(el.localName) &&
       [...(el.parentElement?.children ?? [])].filter(
         (other) =>
@@ -158,7 +157,69 @@ export function describeList(element: Element): Selector[] {
     const classes = [...el.classList].map((c) => `.${CSS.escape(c)}`).join("");
     return CSS.escape(el.localName) + classes;
   });
+  return { steps, repeated };
+}
+
+/** A selector for all elements of the list that an element belongs to. */
+export function describeList(element: Element): Selector[] {
+  const { steps } = listSteps(chain(element), (i) => i === 0);
   return [{ kind: "css", value: scope(element) + steps.join(" > ") }];
+}
+
+/** The elements below `root` down to this one, or undefined when it is not inside. */
+function chainBelow(root: Element, element: Element): Element[] | undefined {
+  const result: Element[] = [];
+  for (let el: Element | null = element; el !== root; el = el.parentElement) {
+    if (!el) return undefined;
+    result.unshift(el);
+  }
+  return result;
+}
+
+/** A selector for the entries a loop goes through: whole rows or cards, not a part of each. */
+export function describeItems(element: Element, root?: Element): Selector[] {
+  const below = root && chainBelow(root, element);
+  const { steps, repeated } = listSteps(
+    below ?? chain(element),
+    (i) => !below && i === 0,
+  );
+  const path = (repeated < 0 ? steps : steps.slice(0, repeated + 1)).join(
+    " > ",
+  );
+  return [
+    { kind: "css", value: below ? `:scope > ${path}` : scope(element) + path },
+  ];
+}
+
+/**
+ * Selectors for an element inside the element of a loop pass, or undefined when it is not inside.
+ * What the element says comes last, because it differs from pass to pass.
+ */
+export function describeWithin(
+  element: Element,
+  root: Element,
+): Selector[] | undefined {
+  if (element === root) return [{ kind: "css", value: ":scope" }];
+  const below = chainBelow(root, element);
+  if (!below) return undefined;
+  const tag = element.localName;
+  const css: string[] = [];
+  for (const name of [...TEST_ATTRIBUTES, "name"]) {
+    const value = element.getAttribute(name);
+    if (value && value.length <= 200) css.push(tag + attribute(name, value));
+  }
+  const classes = [...element.classList].map((c) => `.${CSS.escape(c)}`);
+  if (classes.length > 0) css.push(tag + classes.join(""));
+  css.push(`:scope > ${below.map(position).join(" > ")}`);
+  const candidates = css.map((value): Selector => ({ kind: "css", value }));
+  const text = textOf(element);
+  if (text && text.length <= 80 && /^(a|button|summary)$/.test(tag))
+    candidates.push({ kind: "text", value: text, tag });
+  return candidates.filter((selector) => {
+    if (/[{}]{2}/.test(selector.value)) return false;
+    const found = findAll(selector, root);
+    return found.length === 1 && found[0] === element;
+  });
 }
 
 const INTERACTIVE =

@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { Page } from "playwright";
 import { fromAutoma } from "../../src/core/automa.ts";
 import { toFile, type Workflow } from "../../src/core/model.ts";
-import { toPlaywright } from "../../src/core/playwright.ts";
 import {
   css,
   type Extension,
@@ -17,6 +13,7 @@ import {
   until,
   workflow,
 } from "../support/chromium.ts";
+import { execute, removeScripts } from "../support/script.ts";
 import { SITE, type Site, startSite } from "../support/site.ts";
 
 let ext: Extension;
@@ -367,29 +364,7 @@ describe("files", () => {
 });
 
 describe("the exported Playwright script", () => {
-  // Inside the repository, so that the scripts can import playwright.
-  const folder = fileURLToPath(
-    new URL("../../test-results/scripts/", import.meta.url),
-  );
-  before(() => mkdir(folder, { recursive: true }));
-  after(() => rm(folder, { recursive: true, force: true }));
-
-  async function execute(
-    flow: Workflow,
-    inputs?: object,
-  ): Promise<Record<string, string>[]> {
-    const script = `${folder}${flow.id}.mjs`;
-    await writeFile(script, toPlaywright(flow));
-    const args = [script];
-    if (inputs) {
-      await writeFile(`${folder}${flow.id}.json`, JSON.stringify(inputs));
-      args.push(`${folder}${flow.id}.json`);
-    }
-    const { stdout } = await promisify(execFile)(process.execPath, args, {
-      env: { ...process.env, HEADLESS: "1" },
-    });
-    return JSON.parse(stdout);
-  }
+  after(removeScripts);
 
   test("does what the extension does with a recorded form", async () => {
     const recorded = await ext.record(`${SITE}/form`, async (page) => {

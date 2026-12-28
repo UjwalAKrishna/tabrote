@@ -10,8 +10,15 @@ import type {
 } from "../core/messages.ts";
 import type { Selector } from "../core/model.ts";
 import type { RecorderEvent } from "../core/recording.ts";
-import { clickable, describeElement, describeList } from "./describe.ts";
+import {
+  clickable,
+  describeElement,
+  describeItems,
+  describeList,
+  describeWithin,
+} from "./describe.ts";
 import { findAll } from "./find.ts";
+import { heldItem } from "./items.ts";
 
 interface Recorder {
   apply: (state: RecorderState) => void;
@@ -20,6 +27,7 @@ const shared = globalThis as { tabroteRecorder?: Recorder };
 
 function createRecorder(): Recorder {
   let mode: RecorderMode = "off";
+  let item: RecorderState["item"];
   let listening: AbortController | undefined;
   let enterAt = 0;
 
@@ -193,12 +201,42 @@ function createRecorder(): Recorder {
       ? describeList(element)
       : describeElement(element, { content: mode === "pick" });
 
+  /** The element of the current loop pass, if it is in this frame and around the element. */
+  function itemAround(element: Element): Element | undefined {
+    const held = item && heldItem(item.loop, item.index);
+    return held?.contains(element) ? held : undefined;
+  }
+
   function onHover(event: Event) {
     const element = origin(event);
     if (!element) return mark([]);
+    if (mode === "pick-list") {
+      const root = itemAround(element);
+      const [selector] = describeItems(element, root);
+      return mark(selector ? findAll(selector, root) : []);
+    }
     const chosen = mode === "pick" ? clickable(element) : element;
     const [selector] = mode === "list" ? describeList(chosen) : [];
     mark(selector ? findAll(selector) : [chosen]);
+  }
+
+  function pick(element: Element) {
+    const root = itemAround(element);
+    const inside =
+      root &&
+      (mode === "pick-list"
+        ? describeItems(element, root)
+        : describeWithin(element, root));
+    send({
+      from: "page",
+      type: "picked",
+      selectors:
+        inside ??
+        (mode === "pick-list"
+          ? describeItems(element)
+          : describeElement(element)),
+      ...(inside && item ? { within: item.loop } : {}),
+    });
   }
 
   function columnFor(element: Element): string {
@@ -222,10 +260,10 @@ function createRecorder(): Recorder {
     event.stopImmediatePropagation();
     if (event.type !== "click" || !event.isTrusted) return;
     const element = mode === "pick" ? clickable(target) : target;
-    const selectors = selectorsFor(element);
-    if (mode === "pick") {
-      send({ from: "page", type: "picked", selectors });
+    if (mode === "pick" || mode === "pick-list") {
+      pick(element);
     } else {
+      const selectors = selectorsFor(element);
       const field = element.matches("input, textarea, select");
       report({
         kind: "step",
@@ -353,9 +391,9 @@ function createRecorder(): Recorder {
 
   return {
     apply(state) {
+      item = state.item;
       setMode(state.mode);
-      if (window !== top || state.mode === "off" || state.mode === "pick")
-        return;
+      if (window !== top || /^(off|pick|pick-list)$/.test(state.mode)) return;
       if (!bar?.isConnected) createBar();
       showState(state);
     },

@@ -176,7 +176,7 @@ async function cancelPicking(): Promise<void> {
 
 /** Puts the chosen element into the step the run is paused at. */
 async function onPicked(
-  selectors: Extract<PageMessage, { type: "picked" }>["selectors"],
+  { selectors, within }: Extract<PageMessage, { type: "picked" }>,
   tabId: number,
   frameId: number,
 ): Promise<void> {
@@ -191,7 +191,10 @@ async function onPicked(
     updatedAt: Date.now(),
     steps: workflow.steps.map((step) =>
       step.id === stepId && "target" in step
-        ? { ...step, target: { selectors, frames } }
+        ? {
+            ...step,
+            target: { selectors, ...(within ? { within } : { frames }) },
+          }
         : step,
     ),
   });
@@ -207,10 +210,9 @@ async function handlePage(
   documentId: string,
 ): Promise<unknown> {
   if (message.type === "stop") return openEditor(await endRecording());
-  if (message.type === "picked")
-    return onPicked(message.selectors, tabId, frameId);
+  if (message.type === "picked") return onPicked(message, tabId, frameId);
   if (message.type === "hello" && tabId === picking)
-    return { mode: "pick", steps: 0 };
+    return runner?.choosing ?? { mode: "off", steps: 0 };
   return onRecorderMessage(message, tabId, frameId, documentId);
 }
 

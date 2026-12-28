@@ -3,17 +3,20 @@ import type { Selector } from "../core/model.ts";
 export const squeeze = (text: string | null | undefined): string =>
   (text ?? "").replace(/\s+/g, " ").trim();
 
-/** The document and every open shadow root in it. */
-function roots(): (Document | ShadowRoot)[] {
-  const result: (Document | ShadowRoot)[] = [document];
+type Root = Document | ShadowRoot | Element;
+
+/** The document, or one element, and every open shadow root in it. */
+function roots(root?: Element): Root[] {
+  const result: Root[] = [root ?? document];
+  if (root?.shadowRoot) result.push(root.shadowRoot);
   for (let i = 0; i < result.length; i++)
     for (const element of (result[i] as ParentNode).querySelectorAll("*"))
       if (element.shadowRoot) result.push(element.shadowRoot);
   return result;
 }
 
-const all = (css: string): Element[] =>
-  roots().flatMap((root) => [...root.querySelectorAll(css)]);
+const all = (css: string, root?: Element): Element[] =>
+  roots(root).flatMap((at) => [...at.querySelectorAll(css)]);
 
 /** The text a person would name the element by. */
 export function textOf(element: Element): string {
@@ -36,23 +39,30 @@ export function labelsOf(element: Element): string[] {
   return names.filter((name) => name !== "");
 }
 
-/** Every element a selector matches, visible or not. Throws when it is not a valid selector. */
-export function findAll(selector: Selector): Element[] {
+/**
+ * Every element a selector matches, visible or not, in the document or inside `root`. There,
+ * `:scope` alone means the root itself. Throws when it is not a valid selector.
+ */
+export function findAll(selector: Selector, root?: Element): Element[] {
   const { kind, value, tag } = selector;
   switch (kind) {
     case "css": {
-      let scopes: ParentNode[] = [document];
+      let scopes: ParentNode[] = [root ?? document];
       let found: Element[] = [];
-      for (const part of value.split(" >>> ")) {
-        found = scopes.flatMap((scope) => [...scope.querySelectorAll(part)]);
+      for (const [i, part] of value.split(" >>> ").entries()) {
+        found =
+          root && i === 0 && part.trim() === ":scope"
+            ? [root]
+            : scopes.flatMap((scope) => [...scope.querySelectorAll(part)]);
         scopes = found.flatMap((el) => (el.shadowRoot ? [el.shadowRoot] : []));
       }
       return found;
     }
     case "xpath": {
       const result = document.evaluate(
-        value,
-        document,
+        // A path from the top means one from the root element here.
+        root ? value.replace(/^(\(*)\//, "$1./") : value,
+        root ?? document,
         null,
         XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
       );
@@ -64,11 +74,12 @@ export function findAll(selector: Selector): Element[] {
       const wanted = squeeze(value);
       return all(
         "input, select, textarea, button, meter, output, progress, [aria-label], [aria-labelledby]",
+        root,
       ).filter((el) => labelsOf(el).includes(wanted));
     }
     case "text": {
       const wanted = squeeze(value);
-      const found = all(tag ?? "*").filter((el) => textOf(el) === wanted);
+      const found = all(tag ?? "*", root).filter((el) => textOf(el) === wanted);
       if (tag) return found;
       return found.filter(
         (el) =>

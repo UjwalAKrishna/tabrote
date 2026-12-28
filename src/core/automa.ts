@@ -7,6 +7,7 @@ import {
   DEFAULT_TIMEOUT,
   FormatError,
   type Input,
+  type LoopTable,
   MAX_TIMEOUT,
   MAX_WAIT,
   newId,
@@ -53,15 +54,76 @@ const string = (value: unknown): string =>
 
 class Unsupported extends Error {}
 
-/** `{{variables@name}}` and `{{globalData@name}}` are plain values here; the rest has no equivalent. */
-function placeholders(text: string): string {
+/** A loop block whose breakpoint has not been reached yet. */
+interface OpenLoop {
+  /** The name that the breakpoint and expressions use. */
+  name: string;
+  stepId: string;
+  over: "count" | "elements" | "rows";
+  columns: string[];
+}
+
+/** The names a loop block and one key of its data have in expressions. */
+const LOOP_DATA =
+  /^\s*loopData\s*[.@]\s*([^{}.@\s]+)(?:\s*\.\s*([^{}]+?))?\s*$/;
+
+/**
+ * `{{variables@name}}` and `{{globalData@name}}` are plain values here, and so is the data of a
+ * loop around the block. The rest has no equivalent.
+ */
+function placeholders(text: string, loops: OpenLoop[]): string {
   return text.replace(/\{\{([\s\S]*?)\}\}/g, (whole, inner: string) => {
+    const [, name, key] = LOOP_DATA.exec(inner) ?? [];
+    const loop = loops.findLast((l) => l.name === name);
+    if (name !== undefined && loop) {
+      const column = key === undefined ? name : `${name}.${key}`;
+      if (loop.over !== "elements" && loop.columns.includes(column))
+        return `{{${column}}}`;
+    }
     const match = /^\s*(variables|globalData)\s*[.@]\s*([^{}.@]+?)\s*$/.exec(
       inner,
     );
     if (!match) throw new Unsupported(`uses the expression ${whole}`);
     return `{{${match[2]}}}`;
   });
+}
+
+/** The list written into a Loop data block, as rows named after the loop. */
+function customData(name: string, text: string): LoopTable {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = undefined;
+  }
+  if (!Array.isArray(data))
+    throw new Unsupported("has data that is not a list");
+  if (data.length === 0) throw new Unsupported("has an empty list");
+  const cell = (value: unknown) =>
+    value === null || typeof value === "object" ? undefined : String(value);
+  const rows = data.map((entry) =>
+    typeof entry === "object" && entry !== null
+      ? new Map(
+          Object.entries(entry).map(([key, v]) => [`${name}.${key}`, cell(v)]),
+        )
+      : new Map([[name, cell(entry)]]),
+  );
+  // Nested values have no name here. A block that uses one is listed as not converted.
+  const columns = [...new Set(rows.flatMap((row) => [...row.keys()]))].filter(
+    (c) => !/[{}]/.test(c) && rows.some((row) => row.get(c) !== undefined),
+  );
+  return {
+    columns,
+    rows: rows.map((row) => columns.map((c) => row.get(c) ?? "")),
+  };
+}
+
+/** A whole number from a field that may be empty or hold an expression. */
+function fixed(value: unknown, what: string): number {
+  const number = value === undefined || value === "" ? 0 : Number(value);
+  if (!Number.isInteger(number))
+    throw new Unsupported(`takes the ${what} from a variable`);
+  return number;
 }
 
 export function looksLikeAutoma(data: unknown): boolean {
@@ -96,6 +158,8 @@ export function fromAutoma(data: unknown): Conversion {
   const notes = new Set<string>();
   let frames: Selector[][] = [];
   let converted = 0;
+  const loops: OpenLoop[] = [];
+  const values = (text: string) => placeholders(text, loops);
 
   const label = (block: Block) => string(block.data.description).trim();
   const skip = (block: Block, reason: string) => {
@@ -111,7 +175,7 @@ export function fromAutoma(data: unknown): Conversion {
     block: Block,
   ): { frames: Selector[][]; own: Selector } => {
     const kind = block.data.findBy === "xpath" ? "xpath" : "css";
-    const path = placeholders(string(block.data.selector))
+    const path = values(string(block.data.selector))
       .split("|>")
       .map((part) => part.trim());
     if (path.some((part) => part === ""))
@@ -122,7 +186,32 @@ export function fromAutoma(data: unknown): Conversion {
       own: all.at(-1) as Selector,
     };
   };
+  /** A selector that begins with the element of a loop, such as `{{loopData@row}} > a`. */
+  const withinLoop = (block: Block): Target | undefined => {
+    const match = /^\s*\{\{([^{}]*)\}\}([\s\S]*)$/.exec(
+      string(block.data.selector),
+    );
+    const name = LOOP_DATA.exec(match?.[1] ?? "")?.[1];
+    const loop = loops.findLast((l) => l.name === name);
+    if (!match || !name || loop?.over !== "elements") return undefined;
+    const rest = values(match[2] ?? "").trimEnd();
+    const outside = rest.replace(/"[^"]*"|\([^()]*\)|\[[^\]]*\]/g, "");
+    // Only what lies below the element can be found from it.
+    if (
+      block.data.findBy === "xpath" ||
+      /,|\|>/.test(outside) ||
+      !/^$|^\s*>|^\s+[^\s+~]/.test(rest)
+    )
+      throw new Unsupported(`uses the selector ${string(block.data.selector)}`);
+    return {
+      selectors: [{ kind: "css", value: `:scope${rest}` }],
+      first: true,
+      within: loop.stepId,
+    };
+  };
   const targetOf = (block: Block): Target => {
+    const inside = withinLoop(block);
+    if (inside) return inside;
     const { frames: inner, own } = selectorOf(block);
     const path = [...frames, ...inner];
     return {
@@ -131,6 +220,8 @@ export function fromAutoma(data: unknown): Conversion {
       ...(path.length > 0 ? { frames: path } : {}),
     };
   };
+  /** Columns made up here. Two values must not share one. */
+  const unnamed = new Set<string>();
   const columnOf = (block: Block): string => {
     const { data: d } = block;
     const names = [
@@ -139,15 +230,22 @@ export function fromAutoma(data: unknown): Conversion {
         ? (columns.get(string(d.dataColumn)) ?? "").trim()
         : "",
     ].filter((name) => name !== "" && !/[{}]/.test(name));
-    if (names.length === 0)
+    if (names.length === 0) {
+      const base =
+        label(block).replace(/[{}]/g, "").trim().slice(0, 60) || "value";
+      let name = base;
+      for (let i = 2; unnamed.has(name); i++) name = `${base} ${i}`;
+      unnamed.add(name);
       notes.add(
-        `The value read by ${label(block) || block.type} was not saved under a fixed name. Its column is called "value".`,
+        `A value read by ${label(block) || block.type} was not saved under a fixed name. Its column is called "${name}".`,
       );
+      return name;
+    }
     if (names.length === 2 && names[0] !== names[1])
       notes.add(
         `"${names[0]}" was also stored in the table column "${names[1]}". Only "${names[0]}" is kept.`,
       );
-    return names[0] ?? "value";
+    return names[0] as string;
   };
   const settings = (block: Block) => {
     const { onError, waitForSelector, waitSelectorTimeout } = block.data;
@@ -179,13 +277,16 @@ export function fromAutoma(data: unknown): Conversion {
       );
     switch (block.type) {
       case "new-tab": {
-        if (steps.some((s) => s.type === "open") && d.updatePrevTab !== true)
+        if (
+          (loops.length > 0 || steps.some((s) => s.type === "open")) &&
+          d.updatePrevTab !== true
+        )
           notes.add(
-            "A later New tab block opened a second tab. Here every Open step uses the same tab.",
+            "A New tab block opened more tabs. Here every Open step uses the same tab.",
           );
         if (d.customUserAgent === true)
           notes.add("A custom user agent was dropped.");
-        return { type: "open", url: placeholders(string(d.url)).trim() };
+        return { type: "open", url: values(string(d.url)).trim() };
       }
       case "event-click":
         if (d.selectOption && d.selectOption !== "leftClick")
@@ -211,7 +312,7 @@ export function fromAutoma(data: unknown): Conversion {
           return {
             type: "type",
             target: targetOf(block),
-            value: placeholders(string(d.value)),
+            value: values(string(d.value)),
           };
         }
         if (d.type === "select") {
@@ -220,7 +321,7 @@ export function fromAutoma(data: unknown): Conversion {
           return {
             type: "select",
             target: targetOf(block),
-            options: [placeholders(string(d.value))],
+            options: [values(string(d.value))],
           };
         }
         if (d.type === "checkbox" || d.type === "radio")
@@ -232,7 +333,7 @@ export function fromAutoma(data: unknown): Conversion {
         throw new Unsupported("has an unknown field type");
       }
       case "press-key": {
-        const key = placeholders(string(d.keys));
+        const key = values(string(d.keys));
         if (
           d.action === "multiple-keys" ||
           !key ||
@@ -291,19 +392,145 @@ export function fromAutoma(data: unknown): Conversion {
     }
   };
 
+  /** The step for a loop block, and how the blocks inside refer to it. */
+  const convertLoop = (block: Block): { step: Step; loop: OpenLoop } => {
+    const { data: d } = block;
+    const name = string(d.loopId).trim();
+    if (name === "" || /[{}]/.test(name))
+      throw new Unsupported("has no fixed loop id");
+    if (d.resumeLastWorkflow === true)
+      throw new Unsupported("goes on where the last run stopped");
+    const max = fixed(d.maxLoop, "limit");
+    const start = fixed(d.startIndex, "first position");
+    const reverse = d.reverseLoop === true;
+    const make = (fields: object, columns: string[]) => {
+      const step = parseStep({ type: "loop", ...fields, ...settings(block) });
+      const over = step.type === "loop" ? step.over : "count";
+      return { step, loop: { name, stepId: step.id, over, columns } };
+    };
+    const kind =
+      block.type === "loop-elements" ? "elements" : string(d.loopThrough);
+    switch (kind) {
+      case "elements": {
+        if (start !== 0 || reverse)
+          throw new Unsupported("does not go through the elements in order");
+        if (string(d.loadMoreAction) && d.loadMoreAction !== "none")
+          notes.add(
+            `${label(block) || block.type} loaded more elements while it ran. Here the loop uses those on the page when it starts.`,
+          );
+        const target = targetOf(
+          block.type === "loop-elements"
+            ? block
+            : { ...block, data: { ...d, selector: d.elementSelector } },
+        );
+        return make(
+          { over: "elements", target, ...(max > 0 ? { max } : {}) },
+          [],
+        );
+      }
+      case "numbers": {
+        const from = fixed(d.fromNumber, "first number");
+        const all = fixed(d.toNumber, "last number") - from + 1;
+        if (start !== 0 || reverse || all < 1)
+          throw new Unsupported("does not count upwards");
+        const times = max > 0 ? Math.min(max, all) : all;
+        return make({ over: "count", times, from, name }, [name]);
+      }
+      case "custom-data": {
+        const { columns, rows } = customData(name, string(d.loopData));
+        if (start !== 0 && reverse)
+          throw new Unsupported("starts at a position of the reversed list");
+        const ordered = reverse ? rows.reverse() : rows.slice(start);
+        const table = {
+          columns,
+          rows: max > 0 ? ordered.slice(0, max) : ordered,
+        };
+        if (table.rows.length === 0) throw new Unsupported("has an empty list");
+        return make({ over: "rows", table }, columns);
+      }
+      default:
+        throw new Unsupported(
+          `loops over data that a workflow here does not have (${kind || "unknown"})`,
+        );
+    }
+  };
+
   /** Blocks with several outcomes. What follows them cannot be a single list of steps. */
-  const BRANCHES = new Set([
-    "conditions",
-    "loop-data",
-    "loop-elements",
-    "while-loop",
-    "repeat-task",
-  ]);
+  const BRANCHES = new Set(["conditions", "while-loop"]);
+  const LOOPS = new Set(["loop-data", "loop-elements"]);
 
   const outgoing = (id: string) => {
     const mine = edges.filter((e) => e.source === id);
     const main = mine.filter((e) => /-output-1$/.test(string(e.sourceHandle)));
     return { main, others: mine.filter((e) => !main.includes(e)) };
+  };
+
+  const blocksOf = (node: Json): Block[] => {
+    const nodeId = string(node.id);
+    const type = string(node.label);
+    const data = isObject(node.data) ? node.data : {};
+    return type === "blocks-group"
+      ? objects(data.blocks).map((b) => ({
+          type: string(b.id),
+          data: isObject(b.data) ? b.data : {},
+          nodeId,
+        }))
+      : [{ type, data, nodeId }];
+  };
+  const following = (id: string): Json | undefined =>
+    outgoing(id)
+      .main.map((e) => nodes.get(string(e.target)))
+      .find((n) => n !== undefined);
+
+  /** Whether the path from a loop block leads to its breakpoint, or to a block that ends it. */
+  const isClosed = (block: Block): boolean => {
+    const visited = new Set<string>();
+    let begun = false;
+    for (
+      let at = nodes.get(block.nodeId);
+      at && !visited.has(string(at.id));
+      at = following(string(at.id))
+    ) {
+      visited.add(string(at.id));
+      for (const { type, data } of blocksOf(at)) {
+        if (data === block.data) begun = true;
+        else if (!begun || data.disableBlock === true) continue;
+        else if (
+          type === "loop-breakpoint" &&
+          data.loopId === block.data.loopId
+        )
+          return true;
+        else if (BRANCHES.has(type)) return true;
+      }
+    }
+    return false;
+  };
+
+  /** Where each node began: the step position and the loops around it. */
+  const begun = new Map<string, { step: number; loops: string }>();
+  const loopsNow = () => loops.map((l) => l.stepId).join();
+
+  /** Turns the path from an earlier block to this one into a loop. */
+  const convertRepeat = (block: Block, back: Json[]): void => {
+    const times = fixed(block.data.repeatFor, "number of passes");
+    const id = string(back[0]?.target);
+    const start = begun.get(id);
+    if (back.length !== 1 || !start || start.loops !== loopsNow())
+      throw new Unsupported("does not lead back to an earlier block");
+    const step = parseStep({
+      type: "loop",
+      over: "count",
+      times,
+      ...settings(block),
+    });
+    steps.splice(start.step, 0, step);
+    steps.push({ id: newId(), type: "end" });
+    for (const [other, place] of begun)
+      if (place.step > start.step)
+        begun.set(other, { ...place, step: place.step + 1 });
+    notes.add(
+      `${label(block) || "A Repeat task block"} became a loop with ${times} passes in total. Check the number.`,
+    );
   };
 
   const seen = new Set<string>();
@@ -312,15 +539,8 @@ export function fromAutoma(data: unknown): Conversion {
     const id = string(node.id);
     seen.add(id);
     const nodeType = string(node.label);
-    const nodeData = isObject(node.data) ? node.data : {};
-    const blocks: Block[] =
-      nodeType === "blocks-group"
-        ? objects(nodeData.blocks).map((b) => ({
-            type: string(b.id),
-            data: isObject(b.data) ? b.data : {},
-            nodeId: id,
-          }))
-        : [{ type: nodeType, data: nodeData, nodeId: id }];
+    const blocks = blocksOf(node);
+    begun.set(id, { step: steps.length, loops: loopsNow() });
     const { main, others } = outgoing(id);
     let ended = "";
     for (const block of blocks) {
@@ -341,7 +561,42 @@ export function fromAutoma(data: unknown): Conversion {
         continue;
       }
       if (BRANCHES.has(block.type)) {
-        skip(block, "loops and conditions are not supported");
+        skip(block, "conditions are not supported");
+        ended = block.type;
+        break;
+      }
+      if (LOOPS.has(block.type) || block.type === "repeat-task") {
+        try {
+          if (block.type === "repeat-task") convertRepeat(block, others);
+          else {
+            if (!isClosed(block))
+              throw new Unsupported("has no Loop breakpoint on its path");
+            const { step, loop } = convertLoop(block);
+            steps.push(step);
+            loops.push(loop);
+          }
+          converted++;
+          continue;
+        } catch (error) {
+          if (error instanceof Unsupported) skip(block, error.message);
+          else if (error instanceof FormatError)
+            skip(block, `is incomplete (${error.message})`);
+          else throw error;
+          ended = block.type;
+          break;
+        }
+      }
+      if (block.type === "loop-breakpoint") {
+        const loop = loops.at(-1);
+        if (block.data.clearLoop === true) skip(block, "ends the loop early");
+        else if (!loop || loop.name !== string(block.data.loopId).trim())
+          skip(block, "does not belong to the innermost loop");
+        else {
+          loops.pop();
+          steps.push({ id: newId(), type: "end" });
+          converted++;
+          continue;
+        }
         ended = block.type;
         break;
       }
@@ -350,7 +605,10 @@ export function fromAutoma(data: unknown): Conversion {
         ended = block.type;
         break;
       }
-      if (block.type === "active-tab" && steps.length === 0) {
+      if (
+        block.type === "active-tab" &&
+        steps.every((s) => s.type === "loop")
+      ) {
         // Covered by the note about a missing Open step below.
         converted++;
         continue;
@@ -401,7 +659,7 @@ export function fromAutoma(data: unknown): Conversion {
         );
       break;
     }
-    if (others.length > 0)
+    if (others.length > 0 && !blocks.some((b) => b.type === "repeat-task"))
       notes.add(
         `The error path of ${nodeType} is not converted. A failing step ends the run.`,
       );
@@ -419,6 +677,13 @@ export function fromAutoma(data: unknown): Conversion {
     node = next === undefined ? undefined : nodes.get(next);
   }
 
+  for (const { name } of loops.splice(0).reverse()) {
+    steps.push({ id: newId(), type: "end" });
+    notes.add(
+      `The loop "${name}" repeats only the blocks up to where the conversion stopped.`,
+    );
+  }
+
   function reachable(from: string, to: string): boolean {
     const done = new Set<string>();
     const queue = [from];
@@ -433,7 +698,7 @@ export function fromAutoma(data: unknown): Conversion {
     return false;
   }
 
-  if (converted > 0 && steps[0]?.type !== "open")
+  if (converted > 0 && steps.find((s) => s.type !== "loop")?.type !== "open")
     notes.add(
       "The workflow started in the tab that was open. Add an Open step at the top.",
     );

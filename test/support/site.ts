@@ -115,6 +115,33 @@ const pages: Record<string, (query: URLSearchParams) => string> = {
         });
       </script>`,
     ),
+  "/todo": () =>
+    page(
+      "To do",
+      `<ul id="tasks">${["wash", "iron", "fold", "store"]
+        .map(
+          (task) =>
+            `<li class="open" onclick="this.className = 'closed'"><span>${task}</span> <button class="done">Done</button></li>`,
+        )
+        .join("")}</ul><p id="log"></p>
+      <script>
+        for (const button of document.querySelectorAll(".done")) button.onclick = () => {
+          const item = button.parentElement;
+          document.getElementById("log").textContent += " " + item.querySelector("span").textContent;
+          item.remove();
+        };
+      </script>`,
+    ),
+  "/framed-table": () =>
+    page(
+      "Framed table",
+      `<table><tr><td>outside</td></tr></table><iframe src="/table"></iframe>`,
+    ),
+  "/table": () =>
+    page(
+      "Table",
+      "<table><tr><td>a1</td><td>a2</td></tr><tr><td>b1</td><td>b2</td></tr></table>",
+    ),
   "/tabs": () =>
     page(
       "Tabs",

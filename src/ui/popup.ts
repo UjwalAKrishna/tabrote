@@ -79,12 +79,29 @@ async function render(): Promise<void> {
             ),
           ),
         )
-      : h("p", {
-          class: "quiet",
-          text: session.live
-            ? "A run is in progress."
-            : "Recorded workflows appear here.",
-        }),
+      : session.live
+        ? h(
+            "div",
+            {},
+            h("p", { text: "A run is in progress." }),
+            button(
+              "Stop the run",
+              () =>
+                attempt(() =>
+                  ask({
+                    from: "ui",
+                    type: "command",
+                    command: "stop",
+                    breakpoints: [],
+                  }),
+                ),
+              { class: "wide", id: "stop-run" },
+            ),
+          )
+        : h("p", {
+            class: "quiet",
+            text: "Recorded workflows appear here.",
+          }),
     button("Open editor", () => attempt(() => openEditor()), {
       class: "wide",
       id: "editor",
