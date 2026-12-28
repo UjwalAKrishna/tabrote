@@ -75,14 +75,23 @@ export async function launchExtension(
   const context = await chromium.launchPersistentContext(profile, {
     channel: process.env.CHANNEL ?? "chromium",
     args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
+    timeout: 90_000,
     ...options,
   });
   const worker = async () =>
     context.serviceWorkers()[0] ??
-    (await context.waitForEvent("serviceworker"));
-  const url = (await worker()).url().replace(/background\.js$/, "");
-  const editor = await context.newPage();
-  await editor.goto(`${url}editor.html`);
+    (await context.waitForEvent("serviceworker", { timeout: 90_000 }));
+  let url: string;
+  let editor: Page;
+  try {
+    url = (await worker()).url().replace(/background\.js$/, "");
+    editor = await context.newPage();
+    await editor.goto(`${url}editor.html`);
+  } catch (error) {
+    // An open browser would keep the test process alive.
+    await context.close();
+    throw error;
+  }
 
   const local = () =>
     editor.evaluate(() => chrome.storage.local.get()) as Promise<LocalData>;
