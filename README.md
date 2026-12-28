@@ -47,9 +47,23 @@ Every element step has several selectors, tried in order. A selector counts only
 
 ## Steps
 
-Open, click, double click, type, select, check, press key, extract, wait, wait for element, scroll, switch tab, loop. Each step waits up to 10 seconds for its element, which you can change per workflow or per step. Opening a page may take at least 30 seconds. With *Go on if this step fails* a step does not stop the run.
+Open, click, double click, type, select, check, press key, extract, wait, wait for element, scroll, switch tab, close tab, loop. Each step waits up to 10 seconds for its element, which you can change per workflow or per step. Opening a page may take at least 30 seconds. With *Go on if this step fails* a step does not stop the run.
 
 **Extract** reads the text, the value or an attribute of one element, or of all that match. Several lists in one run are joined by position: first with first, second with second.
+
+**Scroll** goes to the end of the page, to an element, to a position, or by a distance, the last two also inside an element. If the page is shorter than the position, it is scrolled to its end, and again for as long as it keeps growing within a second. The recorder keeps where you scrolled to only if the next step needs it: steps bring their element into view themselves.
+
+## Tabs
+
+**Open** loads its page in the current tab, or *in a new tab*. **Switch tab** and **Close tab** find a tab by its number, its address or its title.
+
+- Only tabs that the run has opened count, never your others.
+- Numbers go by the open tabs, oldest first. When one closes, those after it move up.
+- An address or a title has to match as a whole, and `*` stands for any text: `https://shop.example/orders/*`. The part after `#` counts only if you write one. **Switch tab** takes the oldest tab that matches, **Close tab** closes all of them.
+- After its own tab is closed, the run goes on in the one it was in before. If none is left, it goes on in an empty tab, which needs an **Open** step.
+- When a page closes its own tab, put a **Close tab** step after the step that causes it. The recorder does this.
+
+A tab that you open by hand while recording is not recorded.
 
 ## Loops
 
@@ -104,22 +118,24 @@ node book-a-pickup.mjs inputs.json
 
 | Automa block | Here |
 | :-- | :-- |
-| New tab | open |
+| New tab | open; in a new tab only if the workflow also has Switch tab or Close tab blocks |
+| Switch tab | switch tab by address or title, among the tabs of the run |
+| Close tab | close tab, among the tabs of the run |
 | Click element, Link | click (left click only) |
 | Forms | type, select, check, or extract the value |
 | Press key | press key (single keys only) |
 | Delay | wait |
 | Get text, Attribute value | extract |
 | Element exists | wait for element; only the path where it exists is followed |
-| Scroll element | scroll, if it scrolls the element into view |
+| Scroll element | scroll to the element, to a position or by a distance |
 | Switch frame, blocks group | included in the steps |
 | Loop elements | loop over the elements on the page when it starts; loading more is not converted |
 | Loop data | loop, if it goes through numbers, elements or data written into the block |
 | Repeat task | loop with a fixed number of passes |
 
-Conversion follows one straight path. It stops at the first condition, while loop, or loop over data from elsewhere (a variable, a table, Google Sheets, a file). All other blocks, such as custom JavaScript, HTTP requests, Google Sheets and switching tabs, are listed and left out.
+Conversion follows one straight path. It stops at the first condition, while loop, or loop over data from elsewhere (a variable, a table, Google Sheets, a file). All other blocks, such as custom JavaScript, HTTP requests, Google Sheets and switching to the next or previous tab, are listed and left out.
 
-There is no public description of the format. The field names were read from workflow files that people have published on GitHub, and no Automa code was used. In a check with 122 such files that contain a block list, 120 were read (the other two use an older layout and are refused with a message), but only 21 converted completely, meaning that no block was left out; some of these come with notes about differences. Before loops were added it was 16. The most common obstacle is custom JavaScript, followed by loops over data that a script or a spreadsheet supplies. The converted workflows were not run against the sites they were made for. The files are not included here, and the ones in the tests are written by hand.
+There is no public description of the format. The field names were read from workflow files that people have published on GitHub, and no Automa code was used. In a check with 122 such files that contain a block list, 120 were read (the other two use an older layout and are refused with a message), but only 28 converted completely, meaning that no block was left out; some of these come with notes about differences. It was 16 before loops were added, and 21 before closing tabs and scrolling by pixels were. The most common obstacle is custom JavaScript, followed by loops over data that a script or a spreadsheet supplies. The converted workflows were not run against the sites they were made for. The files are not included here, and the ones in the tests are written by hand.
 
 tabrote is not affiliated with Automa.
 

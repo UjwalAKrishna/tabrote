@@ -13,10 +13,13 @@ sent anywhere by the extension itself.
 
 Manifest V3 extension for Chrome and Edge.
 
-- **Record** clicks, double clicks, typing, selects, checkboxes, Enter and Escape in fields, address-bar navigation and
-  tab changes, in the page, its iframes and open shadow roots. Passwords are never recorded; they become an input that is asked for.
+- **Record** clicks, double clicks, typing, selects, checkboxes, Enter and Escape in fields, address-bar navigation,
+  tab changes, closed tabs and scrolling that the next step needs, in the page, its iframes and open shadow roots. Passwords are never recorded; they become an input that is asked for.
 - **Steps** are editable: open, click, double click, type, select, check, press key, extract, wait, wait for element,
-  scroll, switch tab, loop. Each element step holds several selectors in order, and the first one that matches exactly one element is used.
+  scroll, switch tab, close tab, loop. Each element step holds several selectors in order, and the first one that matches exactly one element is used.
+- **Tabs.** Open can use a new tab. Switch tab and close tab find a tab of the run by number, or by its whole address or title
+  with `*` for any text. After the current tab is closed the run goes on in the one used before.
+- **Scroll** to the end of the page, to an element, to a position or by a distance in pixels, in the page or in an element.
 - **Loops** over the elements that match a selector, a fixed number of times, or over the rows of a CSV file attached to the
   loop. They can be nested. Steps can look inside the element of the current pass. All loops of a run together make at most
   10,000 passes, and a run can be stopped from the editor and the popup.
@@ -27,7 +30,7 @@ Manifest V3 extension for Chrome and Edge.
 - **Schedules** with `chrome.alarms`: every N minutes, or at a time on chosen weekdays, while the browser is open.
 - **JSON** import and export of workflows. Import shows the sites a file opens before anything is saved.
 - **Automa import** of exported workflow JSON: a single path of supported blocks, with loops over elements, numbers and
-  data in the block, and repeated tasks. Every block that is not converted is listed.
+  data in the block, repeated tasks, tabs of the run and scrolling. Every block that is not converted is listed.
 - **Playwright export** as a standalone script, loops included.
 
 ## Permissions
@@ -55,7 +58,7 @@ Development dependencies: `typescript`; `esbuild` (bundles page scripts, which c
 
 - Unit: validation, templates, CSV, schedules, Automa importer, Playwright writer, result tables, zip writer.
 - End to end in Chromium with the built extension and local pages: recording and replay including iframes, shadow DOM and
-  new tabs; loops, their limit and stopping them; fallback selectors; every failure explanation; debugger; CSV runs;
+  new tabs; tabs found, closed and closing themselves; scrolling, also on a page that grows; loops, their limit and stopping them; fallback selectors; every failure explanation; debugger; CSV runs;
   schedules; import and export; popup.
 - The exported Playwright script is executed against the same pages.
 - Builds on Linux, macOS and Windows must give identical archives.
