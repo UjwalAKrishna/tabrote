@@ -47,10 +47,13 @@ export function fill(
 }
 
 /** A placeholder inside an address is percent-encoded. One at the very start is used as it is. */
-export function fillUrl(template: string, values: Values): string {
-  const url = fill(template, values, (value, index) =>
+const fillAddress = (template: string, values: Values): string =>
+  fill(template, values, (value, index) =>
     index === 0 ? value.trim() : encodeURIComponent(value),
   );
+
+export function fillUrl(template: string, values: Values): string {
+  const url = fillAddress(template, values);
   if (!isWebUrl(url))
     throw new FormatError(`Not an http or https address: ${url || "(empty)"}`);
   return url;
@@ -80,6 +83,12 @@ export function fillStep(step: Step, values: Values): Step {
       return { ...filled, value: put(filled.value) };
     case "select":
       return { ...filled, options: filled.options.map(put) };
+    case "tab":
+    case "close":
+      if ("url" in filled)
+        return { ...filled, url: fillAddress(filled.url, values) };
+      if ("title" in filled) return { ...filled, title: put(filled.title) };
+      return filled;
     default:
       return filled;
   }
@@ -92,7 +101,8 @@ function namesIn(step: Step): string[] {
       texts.push(text);
       return text;
     });
-  if (step.type === "open") texts.push(step.url);
+  if ("url" in step) texts.push(step.url);
+  if ("title" in step) texts.push(step.title);
   if (step.type === "type") texts.push(step.value);
   if (step.type === "select") texts.push(...step.options);
   return texts.flatMap((text) =>

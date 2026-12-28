@@ -6,6 +6,7 @@ import {
   MAX_PASSES,
   type Selector,
   type Step,
+  type TabChoice,
   type Target,
   type Workflow,
 } from "../core/model.ts";
@@ -20,6 +21,7 @@ import {
   type Run,
   type StepResult,
 } from "../core/run.ts";
+import { choiceOf, describeTab, matchTabs } from "../core/tabs.ts";
 import {
   fillStep,
   missingInputs,
@@ -40,8 +42,12 @@ import { getWorkflow, saveRun, setSession } from "./store.ts";
 const POLL = 100;
 /** Opening a page may take longer than finding an element in it. */
 const PAGE_TIMEOUT = 30_000;
-/** Time for a click to start a page load before the next step looks at the page. */
+/** Time for a page to answer a click or a scroll before the next step looks at it. */
 const SETTLE = 80;
+/** How long a page that is too short to scroll on may take to load more. */
+const GROWTH = 1000;
+const LOST =
+  "The tab was closed, by the page or by you. Put a Close tab or a Switch tab step after the step that closes it.";
 
 class Stopped extends Error {}
 
@@ -85,9 +91,15 @@ export class Runner {
   private workflow: Workflow;
   private readonly options: RunOptions;
   private windowId: number | undefined;
-  /** Tabs of the run in the order they opened. */
+  /** Open tabs of the run in the order they opened. */
   private tabs: number[] = [];
   private tab = 0;
+  /** Tabs the run was in before the current one, latest last. */
+  private before: number[] = [];
+  /** Nothing has been opened in the current tab. */
+  private blank = true;
+  /** The current tab has closed without a step for it. */
+  private lost = false;
   private stopReason: string | undefined;
   private stepping: boolean;
   private breakpoints: Set<string>;
@@ -159,7 +171,10 @@ export class Runner {
   }
 
   tabClosed(tabId: number): void {
-    if (tabId === this.tab) this.stop("The tab of the run was closed.");
+    if (!this.tabs.includes(tabId)) return;
+    this.forget([tabId]);
+    if (this.tabs.length === 0) this.stop("The tab of the run was closed.");
+    else if (tabId === this.tab) this.lost = true;
   }
 
   async start(): Promise<Run> {
@@ -244,8 +259,14 @@ export class Runner {
     this.windowId = window.id;
     this.tabs = [tabId];
     this.tab = tabId;
-    // The empty page is loaded like any other. An address given to the tab before that has
-    // finished can be dropped by the browser.
+    await this.emptyLoaded(tabId);
+  }
+
+  /**
+   * Waits for the empty page of a new tab. An address given to the tab before that has loaded can be
+   * dropped by the browser.
+   */
+  private async emptyLoaded(tabId: number): Promise<void> {
     const deadline = Date.now() + 5000;
     for (;;) {
       const tab = await chrome.tabs.get(tabId);
@@ -259,10 +280,96 @@ export class Runner {
     follow(tabId);
   }
 
+  private async openTab(): Promise<number> {
+    const { id } = await chrome.tabs.create({
+      ...(this.windowId === undefined ? {} : { windowId: this.windowId }),
+      url: "about:blank",
+    });
+    if (id === undefined)
+      throw new StepError("The browser did not open a tab.");
+    this.tabs.push(id);
+    await this.emptyLoaded(id);
+    return id;
+  }
+
+  private forget(tabIds: number[]): void {
+    this.tabs = this.tabs.filter((id) => !tabIds.includes(id));
+    this.before = this.before.filter((id) => !tabIds.includes(id));
+    for (const id of tabIds) unfollow(id);
+  }
+
+  private enter(tabId: number): void {
+    if (!this.lost && tabId !== this.tab)
+      this.before = [...this.before.filter((id) => id !== tabId), this.tab];
+    this.tab = tabId;
+    this.lost = false;
+    this.blank = false;
+  }
+
+  /** Goes on in the tab the run was in before the one that closed. */
+  private async leaveClosedTab(deadline: number): Promise<void> {
+    const next = this.before.pop() ?? this.tabs.at(-1);
+    if (next === undefined) return;
+    this.tab = next;
+    this.lost = false;
+    await chrome.tabs.update(next, { active: true });
+    await this.settle(deadline);
+  }
+
+  private async closeTabs(tabIds: number[], deadline: number): Promise<void> {
+    const current = tabIds.includes(this.tab);
+    // A window closes with its last tab, so an empty one takes its place.
+    const last = this.tabs.every((id) => tabIds.includes(id));
+    if (last) await this.openTab();
+    this.forget(tabIds);
+    if (current) {
+      await this.leaveClosedTab(deadline);
+      this.blank = last;
+    }
+    for (const id of tabIds) await chrome.tabs.remove(id).catch(() => {});
+  }
+
+  /** Waits until a tab of the run fits. */
+  private async tabsFor(
+    choice: TabChoice,
+    deadline: number,
+  ): Promise<[number, ...number[]]> {
+    for (;;) {
+      this.throwIfStopped();
+      const ids = this.tabs;
+      const open = await Promise.all(
+        ids.map(async (id) => {
+          const tab = await chrome.tabs.get(id).catch(() => undefined);
+          return { url: tab?.url ?? "", title: tab?.title ?? "" };
+        }),
+      );
+      const [first, ...others] = matchTabs(choice, open).map(
+        (i) => ids[i] as number,
+      );
+      if (first !== undefined) return [first, ...others];
+      if (Date.now() >= deadline) {
+        if ("index" in choice)
+          throw new StepError(
+            `Tab ${choice.index + 1} did not open. The run has ${ids.length}.`,
+          );
+        const seen = open.map(({ url, title }) =>
+          "url" in choice ? url : `"${title}"`,
+        );
+        throw new StepError(
+          `The run did not open ${describeTab(choice)}. Its tabs: ${seen.join(", ")}.`,
+        );
+      }
+      await sleep(POLL);
+    }
+  }
+
   private async closeExtraTabs(): Promise<void> {
     const [first, ...others] = this.tabs as [number, ...number[]];
     this.tab = first;
     this.tabs = [first];
+    this.before = [];
+    this.lost = false;
+    this.blank = true;
     for (const tabId of others) {
       unfollow(tabId);
       await chrome.tabs.remove(tabId).catch(() => {});
@@ -587,21 +694,28 @@ export class Runner {
     const deadline = Date.now() + timeout;
     switch (step.type) {
       case "open":
+        if (step.newTab && !this.blank) this.enter(await this.openTab());
+        if (this.lost) throw new StepError(LOST);
+        this.blank = false;
         await this.open(step.url, deadline);
         return {};
       case "wait":
         await this.wait(step.ms);
         return {};
       case "tab": {
-        await this.until(deadline, () => this.tabs[step.index] !== undefined);
-        const tabId = this.tabs[step.index];
-        if (tabId === undefined)
-          throw new StepError(
-            `Tab ${step.index + 1} did not open. The run has ${this.tabs.length}.`,
-          );
-        this.tab = tabId;
+        const choice = choiceOf(step) as TabChoice;
+        const [tabId] = await this.tabsFor(choice, deadline);
+        this.enter(tabId);
         await chrome.tabs.update(tabId, { active: true });
         await this.settle(deadline);
+        return {};
+      }
+      case "close": {
+        const choice = choiceOf(step);
+        if (choice)
+          await this.closeTabs(await this.tabsFor(choice, deadline), deadline);
+        else if (this.lost) await this.leaveClosedTab(deadline);
+        else await this.closeTabs([this.tab], deadline);
         return {};
       }
       case "loop":
@@ -635,8 +749,18 @@ export class Runner {
       summary: "The page did not become ready.",
       selectors: [],
     };
+    const acts = /^(click|dblclick|press)$/.test(step.type);
+    let sent = false;
+    let height = 0;
+    let grown = 0;
     for (;;) {
       this.throwIfStopped();
+      if (this.lost) {
+        // The page can close its tab before it has answered.
+        if (acts && sent) return {};
+        throw new StepError(LOST);
+      }
+      sent = false;
       const limit = Math.max(3000, deadline - Date.now());
       try {
         const place = await findFrame(this.tab, frames);
@@ -647,6 +771,7 @@ export class Runner {
             selectors: inner.selectors,
           };
         } else {
+          sent = true;
           const attempt = await act(
             this.tab,
             place.frameId,
@@ -654,8 +779,18 @@ export class Runner {
             { step, within },
             limit,
           );
+          if (attempt.ok && attempt.short !== undefined) {
+            // Lists that load while one scrolls make the page longer.
+            if (attempt.short !== height) grown = Date.now();
+            height = attempt.short;
+            const now = Date.now();
+            if (now - grown < GROWTH && now < deadline) {
+              await sleep(POLL);
+              continue;
+            }
+          }
           if (attempt.ok) {
-            if (!/^(extract|waitFor|scroll|loop)$/.test(step.type))
+            if (!/^(extract|waitFor|loop)$/.test(step.type))
               await this.settle(deadline);
             return {
               ...(target ? { used: attempt.used } : {}),

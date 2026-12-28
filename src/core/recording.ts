@@ -14,6 +14,8 @@ export type RecorderEvent =
       /** Identifies the element for as long as the page lives. */
       key: string;
       step: Record<string, unknown>;
+      /** The element was there before the last scrolling, so the step finds it without. */
+      unscroll?: boolean;
       /** The typed value is private. Holds the name for the input that replaces it. */
       secret?: string;
     }
@@ -22,9 +24,11 @@ export type RecorderEvent =
 
 export interface Recording {
   title: string;
-  /** Browser tab ids in the order they joined the recording. */
+  /** Ids of the open browser tabs in the order they joined the recording. */
   tabs: number[];
   currentTab: number;
+  /** Tabs used before the current one, latest last. */
+  before: number[];
   steps: Step[];
   /** The element key of each step, "" where there is none. */
   keys: string[];
@@ -43,6 +47,7 @@ export function startRecording(
     title,
     tabs: [tabId],
     currentTab: tabId,
+    before: [],
     steps: [],
     keys: [],
     inputs: [],
@@ -60,12 +65,36 @@ function push(recording: Recording, step: Step, key = ""): void {
 
 function enterTab(recording: Recording, tabId: number): void {
   if (recording.currentTab === tabId) return;
+  recording.before = [
+    ...recording.before.filter((id) => id !== tabId),
+    recording.currentTab,
+  ];
   recording.currentTab = tabId;
   push(recording, {
     id: newId(),
     type: "tab",
     index: recording.tabs.indexOf(tabId),
   });
+}
+
+/** A recorded tab was closed, by the user or by its page. */
+export function recordClose(recording: Recording, tabId: number): void {
+  const index = recording.tabs.indexOf(tabId);
+  if (index < 0) return;
+  recording.tabs.splice(index, 1);
+  recording.before = recording.before.filter((id) => id !== tabId);
+  const current = tabId === recording.currentTab;
+  // With the last tab the task is over.
+  if (recording.tabs.length === 0) return;
+  push(recording, {
+    id: newId(),
+    type: "close",
+    ...(current ? {} : { index }),
+  });
+  // A replay goes on in the same tab, see Runner.leaveClosedTab.
+  if (current)
+    recording.currentTab =
+      recording.before.pop() ?? (recording.tabs.at(-1) as number);
 }
 
 /** An address the user went to, as opposed to one that a click led to. */
@@ -144,6 +173,15 @@ export function recordEvent(
     );
   const step = parseStep(raw);
   enterTab(recording, tabId);
+  const last = steps.at(-1);
+  // Of several scrollings in a row the last position counts.
+  if (
+    last?.type === "scroll" &&
+    (event.unscroll || (step.type === "scroll" && keys.at(-1) === event.key))
+  ) {
+    steps.pop();
+    keys.pop();
+  }
   if (step.type === "type" || step.type === "select") {
     // Typing arrives once per keystroke; a click that only gave the field focus adds nothing.
     while (

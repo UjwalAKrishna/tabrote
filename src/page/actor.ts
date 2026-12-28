@@ -255,6 +255,19 @@ function read(
   ).trim();
 }
 
+/** Scrolls by a distance, or to a position as far as the content goes. */
+function scroll(
+  box: Element,
+  { to, by }: Extract<Step, { type: "scroll" }>,
+): { short?: number } {
+  if (by) box.scrollBy({ left: by.x, top: by.y, behavior: "instant" });
+  if (!to) return {};
+  box.scrollTo({ left: to.x, top: to.y, behavior: "instant" });
+  return box.scrollHeight - box.clientHeight < to.y
+    ? { short: box.scrollHeight }
+    : {};
+}
+
 interface Order {
   step: Step;
   /** The loop elements to look inside, outermost first. */
@@ -264,10 +277,9 @@ interface Order {
 /** One attempt at a step. Nothing is changed in the page unless the element is ready for it. */
 export function attempt({ step, within = [] }: Order): Attempt {
   if (step.type === "scroll" && !step.target) {
-    window.scrollTo({
-      top: document.documentElement.scrollHeight,
-      behavior: "instant",
-    });
+    const page = document.scrollingElement ?? document.documentElement;
+    if (step.to || step.by) return { ok: true, used: 0, ...scroll(page, step) };
+    page.scrollTo({ top: page.scrollHeight, behavior: "instant" });
     return { ok: true, used: 0 };
   }
   if (step.type === "press" && !step.target) {
@@ -332,6 +344,11 @@ export function attempt({ step, within = [] }: Order): Attempt {
     case "extract":
       return { ok: true, used, values: [read(element, step)] };
     case "scroll":
+      if (step.to || step.by) {
+        const whole = /^(html|body)$/.test(element.localName);
+        const box = (whole && document.scrollingElement) || element;
+        return { ok: true, used, ...scroll(box, step) };
+      }
       element.scrollIntoView({ block: "center", behavior: "instant" });
       return done();
     case "check": {

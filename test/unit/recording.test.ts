@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   finishRecording,
+  recordClose,
   recordEvent,
   recordOpen,
   startRecording,
@@ -79,11 +80,56 @@ test("tabs are numbered in the order they opened, frames are kept, bad steps ref
   recordEvent(r, 9, click("a"), [[{ kind: "css", value: "iframe" }]]);
   recordEvent(r, 7, click("b"), []);
   assert.equal(types(r), "open tab click tab click");
-  assert.deepEqual(r.steps[1]?.type === "tab" && r.steps[1].index, 1);
+  assert.deepEqual(r.steps[1], { id: r.steps[1]?.id, type: "tab", index: 1 });
   assert.deepEqual(r.steps[2]?.type === "click" && r.steps[2].target.frames, [
     [{ kind: "css", value: "iframe" }],
   ]);
   assert.throws(() =>
     recordEvent(r, 7, { kind: "step", key: "", step: { type: "eval" } }, []),
   );
+});
+
+test("closing a tab goes back to the one used before, as a replay does", () => {
+  const r = startRecording(1, "https://x.test/", "X");
+  r.tabs.push(2, 3);
+  recordEvent(r, 3, click("a"), []);
+  recordEvent(r, 2, click("b"), []);
+  recordClose(r, 2);
+  recordEvent(r, 3, click("a"), []);
+  recordClose(r, 1);
+  recordClose(r, 99);
+  assert.deepEqual(
+    r.steps.slice(1).map(({ id: _, ...s }) => ("target" in s ? s.type : s)),
+    [
+      { type: "tab", index: 2 },
+      "click",
+      { type: "tab", index: 1 },
+      "click",
+      { type: "close" },
+      "click",
+      { type: "close", index: 0 },
+    ],
+  );
+  recordClose(r, 3);
+  assert.equal(r.steps.length, 8, "closing the last tab ends the task");
+});
+
+test("scrolling is kept once, and only where the next step needs it", () => {
+  const r = startRecording(1, "https://x.test/", "X");
+  const scroll = (y: number, key = "page") =>
+    ({
+      kind: "step",
+      key,
+      step: { type: "scroll", to: { x: 0, y } },
+    }) as const;
+  recordEvent(r, 1, scroll(100), []);
+  recordEvent(r, 1, scroll(900), []);
+  assert.equal(types(r), "open scroll");
+  recordEvent(r, 1, click("a"), []);
+  recordEvent(r, 1, scroll(50), []);
+  recordEvent(r, 1, scroll(60, "box"), []);
+  assert.equal(types(r), "open scroll click scroll scroll");
+  recordEvent(r, 1, { ...click("b"), unscroll: true }, []);
+  assert.equal(types(r), "open scroll click scroll click");
+  assert.ok(r.steps[1]?.type === "scroll" && r.steps[1].to?.y === 900);
 });

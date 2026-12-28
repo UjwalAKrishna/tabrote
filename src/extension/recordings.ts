@@ -8,6 +8,7 @@ import { DEFAULT_TIMEOUT, type Selector } from "../core/model.ts";
 import {
   finishRecording,
   type Recording,
+  recordClose,
   recordEvent,
   recordOpen,
   startRecording,
@@ -164,6 +165,15 @@ export const onRecorderMessage = (
 
 export function listenToRecordedTabs(): void {
   const { webNavigation } = chrome;
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    void inOrder(async () => {
+      const saved = await load();
+      if (!saved?.recording.tabs.includes(tabId)) return;
+      recordClose(saved.recording, tabId);
+      await save(saved);
+      await tellAll(saved);
+    });
+  });
   webNavigation.onCommitted.addListener((details) => {
     const { tabId, frameId, url, transitionType, transitionQualifiers } =
       details;

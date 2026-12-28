@@ -7,9 +7,11 @@ import type {
   SelectorKind,
   Step,
   StepType,
+  TabChoice,
   Target,
 } from "../core/model.ts";
 import { MAX_PASSES } from "../core/model.ts";
+import { choiceOf } from "../core/tabs.ts";
 import { button, h } from "./dom.ts";
 
 export type Change = (step: Step) => void;
@@ -64,6 +66,8 @@ export function convertStep(
       return { ...base, type };
     case "tab":
       return { ...base, type, index: 1 };
+    case "close":
+      return { ...base, type };
     case "loop":
       return { ...base, type, over: "elements", target: old };
   }
@@ -391,6 +395,147 @@ function loopFields(loop: Loop, change: Change, around: Around) {
   return own;
 }
 
+type TabStep = Extract<Step, { type: "tab" | "close" }>;
+
+function tabFields(step: TabStep, change: Change): HTMLElement[] {
+  const current = choiceOf(step);
+  const { id, note, timeoutMs, optional, type } = step;
+  const save = (choice: TabChoice | undefined) =>
+    change({
+      id,
+      ...(note === undefined ? {} : { note }),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      ...(optional ? { optional } : {}),
+      type,
+      ...choice,
+    } as Step);
+  const by =
+    current === undefined
+      ? "current"
+      : "url" in current
+        ? "url"
+        : "title" in current
+          ? "title"
+          : "index";
+  const kinds: [typeof by, string][] = [
+    ...(type === "close"
+      ? [["current", "the current tab"] as [typeof by, string]]
+      : []),
+    ["index", "by its number"],
+    ["url", "by its address"],
+    ["title", "by its title"],
+  ];
+  const own = [
+    field(
+      "Tab",
+      choice(by, kinds, (kind) =>
+        save(
+          {
+            current: undefined,
+            index: { index: 1 },
+            url: { url: "https://example.com/*" },
+            title: { title: "*" },
+          }[kind],
+        ),
+      ),
+      type === "close"
+        ? "After the current tab the run goes on in the one it was in before."
+        : "Only tabs that the run has opened.",
+    ),
+  ];
+  if (current === undefined) return own;
+  if ("index" in current)
+    own.push(
+      field(
+        "Number",
+        numberInput(current.index + 1, (n) => save({ index: (n ?? 1) - 1 }), {
+          min: 1,
+          max: 51,
+          required: true,
+        }),
+        "Among the open tabs, in the order they opened. 1 is the oldest.",
+      ),
+    );
+  else {
+    const every = type === "close" ? " Every tab that matches is closed." : "";
+    const hint = `The whole text. * stands for any text, {{name}} for an input.${every}`;
+    own.push(
+      "url" in current
+        ? field(
+            "Address",
+            textInput(current.url, (url) => save({ url })),
+            hint,
+          )
+        : field(
+            "Title",
+            textInput(current.title, (title) => save({ title })),
+            hint,
+          ),
+    );
+  }
+  return own;
+}
+
+function scrollFields(
+  step: Extract<Step, { type: "scroll" }>,
+  change: Change,
+): HTMLElement[] {
+  const { to, by, target, ...rest } = step;
+  const kind = to ? "to" : by ? "by" : target ? "element" : "end";
+  const inside = target ? { target } : {};
+  const own = [
+    field(
+      "Scroll",
+      choice(
+        kind,
+        {
+          end: "to the end of the page",
+          element: "to one element",
+          to: "to a position",
+          by: "by a distance",
+        },
+        (next) =>
+          change(
+            {
+              end: rest,
+              element: { ...rest, target: target ?? EMPTY_TARGET },
+              to: { ...rest, ...inside, to: to ?? { x: 0, y: 0 } },
+              by: { ...rest, ...inside, by: by ?? { x: 0, y: 500 } },
+            }[next],
+          ),
+      ),
+    ),
+  ];
+  const point = to ?? by;
+  if (!point) return own;
+  const save = (part: { x: number } | { y: number }) => {
+    const next = { ...point, ...part };
+    change({ ...rest, ...inside, ...(to ? { to: next } : { by: next }) });
+  };
+  const limits = { min: -1e9, max: 1e9 };
+  own.push(
+    field(
+      "Pixels down",
+      numberInput(point.y, (y) => save({ y: y ?? 0 }), limits),
+      to
+        ? "From the top. If the page is shorter, it is scrolled to its end, again while it grows."
+        : "A negative number scrolls up.",
+    ),
+    field(
+      "Pixels to the right",
+      numberInput(point.x, (x) => save({ x: x ?? 0 }), limits),
+    ),
+    toggle("Inside one element, not the page", target !== undefined, (on) =>
+      change({
+        ...rest,
+        ...(on ? { target: EMPTY_TARGET } : {}),
+        ...(to ? { to } : { by: point }),
+      }),
+    ),
+  );
+  return own;
+}
+
 /** The form for one step. */
 export function stepForm(
   step: Exclude<Step, { type: "end" }>,
@@ -407,6 +552,10 @@ export function stepForm(
           textInput(step.url, (url) => change({ ...step, url })),
           PLACEHOLDER,
         ),
+        toggle("In a new tab", step.newTab === true, (newTab) => {
+          const { newTab: _, ...rest } = step;
+          change(newTab ? { ...rest, newTab } : rest);
+        }),
       );
       break;
     case "type":
@@ -509,21 +658,12 @@ export function stepForm(
         ),
       );
       break;
+    case "scroll":
+      own.push(...scrollFields(step, change));
+      break;
     case "tab":
-      own.push(
-        field(
-          "Tab",
-          numberInput(
-            step.index + 1,
-            (n) => change({ ...step, index: (n ?? 1) - 1 }),
-            {
-              min: 1,
-              max: 51,
-            },
-          ),
-          "In the order they open. 1 is the tab the run starts in.",
-        ),
-      );
+    case "close":
+      own.push(...tabFields(step, change));
   }
   const target = "target" in step ? step.target : undefined;
   if (target)
@@ -535,12 +675,10 @@ export function stepForm(
         step.type === "loop",
       ),
     );
-  else if (step.type === "press" || step.type === "scroll")
+  else if (step.type === "press")
     own.push(
       button(
-        step.type === "press"
-          ? "Press it in one element"
-          : "Scroll to one element",
+        "Press it in one element",
         () => change({ ...step, target: EMPTY_TARGET }),
         { class: "small" },
       ),

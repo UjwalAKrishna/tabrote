@@ -68,7 +68,7 @@ test("everything that is not converted is listed", async () => {
   const { workflow, skipped, notes } = fromAutoma(await fixture("loop"));
   assert.deepEqual(
     workflow.steps.map((s) => s.type),
-    ["click", "press", "loop", "click", "end"],
+    ["click", "scroll", "press", "loop", "click", "end"],
   );
   const [click] = workflow.steps;
   assert.deepEqual(
@@ -78,7 +78,6 @@ test("everything that is not converted is listed", async () => {
   assert.deepEqual(
     skipped.map((s) => `${s.block}: ${s.reason}`),
     [
-      "element-scroll: scrolls by a number of pixels",
       "press-key: presses more than one key",
       "forms: uses the expression {{loopData@rows.name}}",
       "event-click: was switched off in Automa",
@@ -371,5 +370,120 @@ test("values without a name get a column each", () => {
   assert.deepEqual(
     workflow.steps.map((s) => s.type === "extract" && s.column),
     ["ip", "port", "value", "value 2"],
+  );
+});
+
+/** A workflow that runs through these blocks in order. */
+const chain = (...blocks: [string, object][]) =>
+  fromAutoma({
+    drawflow: {
+      nodes: [["trigger", {}] as [string, object], ...blocks].map(
+        ([label, data], i) => ({ id: `n${i}`, label, data }),
+      ),
+      edges: blocks.map((_, i) => ({
+        source: `n${i}`,
+        target: `n${i + 1}`,
+        sourceHandle: `n${i}-output-1`,
+      })),
+    },
+  });
+const plain = (steps: { id: string }[]) => steps.map(({ id: _, ...s }) => s);
+const page = (url: string, data = {}): [string, object] => [
+  "new-tab",
+  { url, updatePrevTab: false, ...data },
+];
+
+test("tabs are opened, found and closed", () => {
+  const { workflow, skipped, notes } = chain(
+    page("https://a.test/"),
+    page("https://b.test/"),
+    page("https://c.test/", { updatePrevTab: true }),
+    [
+      "switch-tab",
+      { findTabBy: "match-patterns", matchPattern: "*://*.a.test/*" },
+    ],
+    ["switch-tab", { findTabBy: "tab-title", tabTitle: "C" }],
+    ["close-tab", { activeTab: true, closeType: "tab" }],
+    ["close-tab", { activeTab: false, url: "https://a.test/*" }],
+  );
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(plain(workflow.steps), [
+    { type: "open", url: "https://a.test/" },
+    { type: "open", url: "https://b.test/", newTab: true },
+    { type: "open", url: "https://c.test/" },
+    { type: "tab", url: "*://*a.test/*" },
+    { type: "tab", title: "C" },
+    { type: "close" },
+    { type: "close", url: "https://a.test/*" },
+  ]);
+  assert.match(notes.join(), /only tabs of the run/);
+});
+
+test("one tab is enough when no block tells them apart", () => {
+  const { workflow, notes } = chain(
+    page("https://a.test/"),
+    page("https://b.test/"),
+  );
+  assert.ok(workflow.steps.every((s) => s.type === "open" && !s.newTab));
+  assert.match(notes.join(), /same tab/);
+});
+
+test("tab blocks without an equivalent are listed", () => {
+  const to = { findTabBy: "match-patterns", matchPattern: "https://a.test/*" };
+  const reasons = (...blocks: [string, object][]) =>
+    chain(...blocks).skipped.map((s) => s.reason);
+  assert.deepEqual(reasons(["switch-tab", to]), [
+    "switches to a tab that the run did not open",
+  ]);
+  assert.deepEqual(
+    reasons(
+      page("https://a.test/"),
+      ["switch-tab", { findTabBy: "next-tab" }],
+      ["switch-tab", { ...to, createIfNoMatch: true, url: "https://a.test/" }],
+      ["close-tab", { closeType: "window", activeTab: true }],
+      ["close-tab", { activeTab: false, url: "" }],
+      ["link", { selector: "a", openInNewTab: true }],
+    ),
+    [
+      "switches to the next or previous tab",
+      "opens a page when no tab fits",
+      "closes a window",
+      "has no address",
+      "opens its link in a new tab",
+    ],
+  );
+  const first = chain([
+    "switch-tab",
+    { ...to, createIfNoMatch: true, url: "https://a.test/x" },
+  ]);
+  assert.deepEqual(plain(first.workflow.steps), [
+    { type: "open", url: "https://a.test/x" },
+  ]);
+});
+
+test("scrolling to a position, by a distance and inside an element", () => {
+  const scroll = (data: object): [string, object] => [
+    "element-scroll",
+    { selector: "html", scrollX: 0, scrollY: 0, ...data },
+  ];
+  const { workflow, skipped } = chain(
+    scroll({ scrollY: 482.6 }),
+    scroll({ scrollY: 300, incY: true }),
+    scroll({ scrollY: 300, incY: true, selector: ".list" }),
+    scroll({ scrollX: 5, scrollY: 300, incY: true }),
+    scroll({ scrollY: "{{variables@y}}" }),
+  );
+  const list = { selectors: [{ kind: "css", value: ".list" }], first: true };
+  assert.deepEqual(plain(workflow.steps), [
+    { type: "scroll", to: { x: 0, y: 483 } },
+    { type: "scroll", by: { x: 0, y: 300 } },
+    { type: "scroll", target: list, by: { x: 0, y: 300 } },
+  ]);
+  assert.deepEqual(
+    skipped.map((s) => s.reason),
+    [
+      "scrolls by a distance one way and to a position the other",
+      "takes the distance from a variable",
+    ],
   );
 });

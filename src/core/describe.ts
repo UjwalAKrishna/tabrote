@@ -1,4 +1,5 @@
-import type { Loop, Selector, Step, StepType, Target } from "./model.ts";
+import type { Loop, Point, Selector, Step, StepType, Target } from "./model.ts";
+import { choiceOf, describeTab } from "./tabs.ts";
 
 export const STEP_NAMES: Record<StepType, string> = {
   open: "Open",
@@ -13,6 +14,7 @@ export const STEP_NAMES: Record<StepType, string> = {
   waitFor: "Wait for element",
   scroll: "Scroll",
   tab: "Switch tab",
+  close: "Close tab",
   loop: "Loop",
   end: "End of loop",
 };
@@ -40,6 +42,19 @@ function nameOf(target: Target | undefined): string {
       : `"${best.value}"`;
   if (target.within) return `${name} in the loop element`;
   return target.frames ? `${name} in a frame` : name;
+}
+
+/** "300 px down" for a distance, "300 px" for a position. */
+function describePoint({ x, y }: Point, distance: boolean): string {
+  if (!distance)
+    return x === 0 ? `${y} px` : `${y} px from the top, ${x} px from the left`;
+  const parts = [
+    ...(y !== 0 || x === 0
+      ? [`${Math.abs(y)} px ${y < 0 ? "up" : "down"}`]
+      : []),
+    ...(x !== 0 ? [`${Math.abs(x)} px ${x < 0 ? "left" : "right"}`] : []),
+  ];
+  return parts.join(", ");
 }
 
 function describeLoop(loop: Loop): string {
@@ -73,7 +88,7 @@ export function describePasses(
 export function describeStep(step: Step): string {
   switch (step.type) {
     case "open":
-      return step.url;
+      return step.newTab ? `${step.url} in a new tab` : step.url;
     case "type":
       return `"${step.value}" into ${nameOf(step.target)}`;
     case "select":
@@ -88,12 +103,23 @@ export function describeStep(step: Step): string {
       return `${step.ms} ms`;
     case "waitFor":
       return `${nameOf(step.target)} is ${step.state}`;
-    case "scroll":
+    case "scroll": {
+      const inside = step.target ? ` in ${nameOf(step.target)}` : "";
+      if (step.to) return `to ${describePoint(step.to, false)}${inside}`;
+      if (step.by) return describePoint(step.by, true) + inside;
       return step.target
         ? `to ${nameOf(step.target)}`
         : "to the end of the page";
+    }
     case "tab":
-      return step.index === 0 ? "the first tab" : `tab ${step.index + 1}`;
+    case "close": {
+      const choice = choiceOf(step);
+      if (!choice) return "the current tab";
+      const text = describeTab(choice);
+      return step.type === "close" && !("index" in choice)
+        ? text.replace("the tab", "every tab")
+        : text;
+    }
     case "loop":
       return describeLoop(step);
     case "end":

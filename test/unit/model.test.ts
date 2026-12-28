@@ -49,6 +49,15 @@ const steps = [
   },
   { id: "18", type: "end" },
   { id: "19", type: "end" },
+  { id: "20", type: "open", url: "https://example.com/", newTab: true },
+  { id: "21", type: "tab", url: "https://example.com/*" },
+  { id: "22", type: "tab", title: "Order {{n}}" },
+  { id: "23", type: "close" },
+  { id: "24", type: "close", index: 0 },
+  { id: "25", type: "close", url: "*" },
+  { id: "26", type: "scroll", target },
+  { id: "27", type: "scroll", to: { x: 0, y: 900 } },
+  { id: "28", type: "scroll", target, by: { x: 5, y: -900 } },
 ];
 
 test("every step type survives a round trip through a file", () => {

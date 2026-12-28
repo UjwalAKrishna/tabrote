@@ -45,6 +45,35 @@ function createRecorder(): Recorder {
     keys.set(element, key);
     return key;
   };
+  /** What the user has scrolled since the last step, how tall it was before and what it added. */
+  let scrolled:
+    | {
+        box: Element;
+        height: number;
+        added: Node[];
+        observer: MutationObserver;
+      }
+    | undefined;
+  const watchScrolling = (box: Element) => {
+    scrolled?.observer.disconnect();
+    const added: Node[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) added.push(...record.addedNodes);
+    });
+    observer.observe(box, { childList: true, subtree: true });
+    scrolled = { box, height: box.scrollHeight, added, observer };
+  };
+  /** Steps bring their element into view. Only what scrolling has loaded needs it again. */
+  const needsNoScrolling = (element: Element) => {
+    if (!scrolled) return false;
+    const { box, height, added, observer } = scrolled;
+    observer.disconnect();
+    scrolled = undefined;
+    return (
+      box.scrollHeight <= height &&
+      !added.some((node) => node.contains(element))
+    );
+  };
   const step = (
     element: Element,
     fields: Record<string, unknown>,
@@ -55,6 +84,7 @@ function createRecorder(): Recorder {
       key: keyOf(element),
       step: { target: { selectors: selectorsOf(element) }, ...fields },
       ...(secret ? { secret } : {}),
+      ...(needsNoScrolling(element) ? { unscroll: true } : {}),
     });
   /** Fields keep the selectors found first, because typing can change what they show. */
   const described = new WeakMap<Element, Selector[]>();
@@ -165,6 +195,68 @@ function createRecorder(): Recorder {
       (event.key === "Escape" && element.matches("input, textarea, select"))
     )
       step(element, { type: "press", key: event.key });
+  }
+
+  /** When the user last did something that scrolls. Scripts and links scroll pages too. */
+  let movedAt = Number.NEGATIVE_INFINITY;
+  let dragging = false;
+  /** What the user is scrolling now. */
+  let moving: Element | undefined;
+
+  function onScrollInput(event: Event) {
+    if (!event.isTrusted) return;
+    const element = origin(event);
+    if (event.type === "mouseup") {
+      dragging = false;
+      return;
+    }
+    if (event instanceof MouseEvent && event.type === "mousedown") {
+      // The scroll bar is beside the content of its element.
+      dragging =
+        element !== undefined &&
+        element.clientHeight > 0 &&
+        (event.offsetX > element.clientWidth ||
+          event.offsetY > element.clientHeight);
+      return;
+    }
+    if (
+      event instanceof KeyboardEvent &&
+      (!/^(Page(Up|Down)|Home|End|Arrow(Up|Down|Left|Right)| )$/.test(
+        event.key,
+      ) ||
+        element?.matches("input, textarea, select, button, [contenteditable]"))
+    )
+      return;
+    movedAt = event.timeStamp;
+  }
+
+  const boxOf = (event: Event): Element | undefined =>
+    event.target instanceof Element
+      ? event.target
+      : (document.scrollingElement ?? undefined);
+
+  function onScroll(event: Event) {
+    const box = boxOf(event);
+    if (!box || !(dragging || event.timeStamp - movedAt < 500)) return;
+    movedAt = event.timeStamp;
+    moving = box;
+    if (scrolled?.box !== box) watchScrolling(box);
+  }
+
+  function onScrollEnd(event: Event) {
+    const box = boxOf(event);
+    if (!box || moving !== box) return;
+    moving = undefined;
+    const page = box === document.scrollingElement;
+    report({
+      kind: "step",
+      key: keyOf(box),
+      step: {
+        type: "scroll",
+        ...(page ? {} : { target: { selectors: selectorsOf(box) } }),
+        to: { x: Math.round(box.scrollLeft), y: Math.round(box.scrollTop) },
+      },
+    });
   }
 
   // Choosing an element, for extraction or to repair a step.
@@ -379,6 +471,9 @@ function createRecorder(): Recorder {
       on("input", onInput);
       on("change", onChange);
       on("keydown", onKey);
+      on("wheel touchmove keydown mousedown mouseup", onScrollInput);
+      on("scroll", onScroll);
+      on("scrollend", onScrollEnd);
     } else {
       on("pointerover", onHover);
       on("scroll", () => mark([]));

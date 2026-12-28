@@ -147,6 +147,71 @@ const pages: Record<string, (query: URLSearchParams) => string> = {
       "Tabs",
       `<a href="/done?name=second" target="_blank">Open details</a><p id="here">first</p>`,
     ),
+  /** Opens a tab with its own title, which can close itself. */
+  "/opener": () =>
+    page(
+      "Opener",
+      `<a id="one" href="/child?n=1" target="_blank">One</a> <a id="two" href="/child?n=2" target="_blank">Two</a><p id="here">opener</p>`,
+    ),
+  "/child": (q) =>
+    page(
+      `Child ${escapeHtml(q.get("n") ?? "")}`,
+      `<h1 id="child">child ${escapeHtml(q.get("n") ?? "")}</h1><button onclick="window.close()">Close me</button>`,
+    ),
+  "/tall": () =>
+    page(
+      "Tall",
+      `<style>body { margin: 0; height: 5000px } #at { position: fixed; top: 0 } #box { height: 100px; width: 200px; margin-top: 60px; overflow: auto } #box div { height: 900px }</style>
+      <p id="at">0</p><div id="box"><div>inside</div></div><p id="in">0</p>
+      <button id="far" style="position: absolute; top: 4000px">Far</button>
+      <script>
+        addEventListener("scroll", () => { document.getElementById("at").textContent = Math.round(scrollY); });
+        const box = document.getElementById("box");
+        box.onscroll = () => { document.getElementById("in").textContent = Math.round(box.scrollTop); };
+      </script>`,
+    ),
+  /** A list of fixed height that holds only the rows in view. */
+  "/rows": () =>
+    page(
+      "Rows",
+      `<div id="rows" style="height: 300px; width: 300px; overflow: auto"><div style="height: 6000px; position: relative"></div></div><p id="out">none</p>
+      <script>
+        const rows = document.getElementById("rows");
+        const draw = () => {
+          const first = Math.floor(rows.scrollTop / 60);
+          rows.firstElementChild.replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+            const row = document.createElement("button");
+            row.textContent = "Row " + (first + i);
+            row.style = "position: absolute; height: 60px; top: " + (first + i) * 60 + "px";
+            row.onclick = () => { document.getElementById("out").textContent = row.textContent; };
+            return row;
+          }));
+        };
+        rows.onscroll = draw;
+        draw();
+      </script>`,
+    ),
+  /** A list that gets longer, three times, when its end is reached. */
+  "/feed": () =>
+    page(
+      "Feed",
+      `<style>body { margin: 0 } li { height: 1500px }</style><ul id="feed"><li>1</li></ul>
+      <script>
+        let busy = false;
+        addEventListener("scroll", () => {
+          const list = document.getElementById("feed");
+          const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 5;
+          if (!end || busy || list.children.length > 3) return;
+          busy = true;
+          setTimeout(() => {
+            const item = document.createElement("li");
+            item.innerHTML = "<button>" + (list.children.length + 1) + "</button>";
+            list.append(item);
+            busy = false;
+          }, 300);
+        });
+      </script>`,
+    ),
   "/clicks": () =>
     page(
       "Clicks",
