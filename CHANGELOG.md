@@ -13,6 +13,7 @@ First version.
 - Debugger with breakpoints, single steps, retry, skip and an element picker, and an explanation for each failed step
 - Extraction of single values and lists, with results as CSV
 - One run per row of a CSV file
+- Loops over matching elements, a fixed number of times, or over the rows of an attached CSV file, with a limit on the number of passes
 - Schedules while the browser is open
 - Workflows as JSON files
 - Import of Automa workflows, with a list of the blocks that are not converted

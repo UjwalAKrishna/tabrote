@@ -47,9 +47,29 @@ Every element step has several selectors, tried in order. A selector counts only
 
 ## Steps
 
-Open, click, double click, type, select, check, press key, extract, wait, wait for element, scroll, switch tab. Each step waits up to 10 seconds for its element, which you can change per workflow or per step. Opening a page may take at least 30 seconds. With *Go on if this step fails* a step does not stop the run.
+Open, click, double click, type, select, check, press key, extract, wait, wait for element, scroll, switch tab, loop. Each step waits up to 10 seconds for its element, which you can change per workflow or per step. Opening a page may take at least 30 seconds. With *Go on if this step fails* a step does not stop the run.
 
 **Extract** reads the text, the value or an attribute of one element, or of all that match. Several lists in one run are joined by position: first with first, second with second.
+
+## Loops
+
+A **Loop** step repeats the steps down to its *End of loop*. **Up** and **Down** move a step into or out of it, and loops can be put inside each other.
+
+| Repeat for | In each pass |
+| :-- | :-- |
+| every matching element | steps with *Look in* set to the loop element search only inside that element; the CSS selector `:scope` is the element itself |
+| a number of times | give the pass number a name such as `n` and write `{{n}}`, counted from 1 or another number |
+| every row of a CSV file | `{{column}}` is the cell of that row |
+
+While a run is paused at a step inside a loop, **Choose element** writes a selector relative to the current element if you click inside it. At the loop step itself it selects the whole list that the clicked entry belongs to.
+
+The elements are looked up once, when the loop starts. A pass may remove its element or leave the page and come back. If the page has been loaded again and the list has a different length, the step fails instead of taking a wrong element. An element that appears later is not visited.
+
+Each pass adds its own result rows, and values read outside the loop are repeated on them. Values read in one pass are not carried into the next.
+
+A loop over CSV rows stays within one run, for example to add twenty lines to one order. **Run over CSV** starts the whole workflow again for each row. The rows of a loop are saved in the workflow, unencrypted, and are part of its exports.
+
+All loops together may make at most 10,000 passes in one run (one row, in a CSV run). A loop that would exceed this fails before it starts. **Stop** is shown in the editor and in the popup for as long as a run lasts.
 
 ## Inputs and CSV
 
@@ -93,17 +113,20 @@ node book-a-pickup.mjs inputs.json
 | Element exists | wait for element; only the path where it exists is followed |
 | Scroll element | scroll, if it scrolls the element into view |
 | Switch frame, blocks group | included in the steps |
+| Loop elements | loop over the elements on the page when it starts; loading more is not converted |
+| Loop data | loop, if it goes through numbers, elements or data written into the block |
+| Repeat task | loop with a fixed number of passes |
 
-Conversion follows one straight path. It stops at the first loop or condition, because tabrote has neither. All other blocks, such as custom JavaScript, HTTP requests, Google Sheets and switching tabs, are listed and left out.
+Conversion follows one straight path. It stops at the first condition, while loop, or loop over data from elsewhere (a variable, a table, Google Sheets, a file). All other blocks, such as custom JavaScript, HTTP requests, Google Sheets and switching tabs, are listed and left out.
 
-There is no public description of the format. The field names were read from workflow files that people have published on GitHub, and no Automa code was used. In a check with 122 such files that contain a block list, 120 were read (the other two use an older layout and are refused with a message), but only 16 converted completely; loops were the most common obstacle. The converted workflows were not run against the sites they were made for. The files are not included here, and the ones in the tests are written by hand.
+There is no public description of the format. The field names were read from workflow files that people have published on GitHub, and no Automa code was used. In a check with 122 such files that contain a block list, 120 were read (the other two use an older layout and are refused with a message), but only 21 converted completely, meaning that no block was left out; some of these come with notes about differences. Before loops were added it was 16. The most common obstacle is custom JavaScript, followed by loops over data that a script or a spreadsheet supplies. The converted workflows were not run against the sites they were made for. The files are not included here, and the ones in the tests are written by hand.
 
 tabrote is not affiliated with Automa.
 
 ## Limits
 
 - Clicks and keys are sent by a script, not by the browser itself. Some sites ignore such events, and some browser reactions to a real click do not happen. tabrote does not hide that a page is automated and does not deal with CAPTCHAs.
-- Not supported: loops, conditions, custom JavaScript, file uploads, drag and drop, hover, dialogs opened by `alert` or `confirm`, closed shadow roots, and iframes inside shadow roots.
+- Not supported: conditions, loops that run until something happens, custom JavaScript, file uploads, drag and drop, hover, dialogs opened by `alert` or `confirm`, closed shadow roots, and iframes inside shadow roots.
 - An HTTP error page counts as loaded. Add a *wait for element* step to be sure that you are on the right page.
 - Browser pages and the extension stores cannot be recorded.
 - Pages change. Fallback selectors help with small changes, not with a redesign.
