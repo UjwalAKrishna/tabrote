@@ -35,7 +35,14 @@ export interface Item {
 
 /** One attempt at a step, reported by the code in the page. */
 export type Attempt =
-  | { ok: true; used: number; values?: string[]; count?: number }
+  | {
+      ok: true;
+      used: number;
+      values?: string[];
+      count?: number;
+      /** The page ends before the position to scroll to. Holds its present height. */
+      short?: number;
+    }
   | { ok: false; found: Found[]; obstacle: Obstacle };
 
 export interface Diagnosis {

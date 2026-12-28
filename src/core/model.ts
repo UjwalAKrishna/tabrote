@@ -29,6 +29,18 @@ export interface LoopTable {
   rows: string[][];
 }
 
+/**
+ * An open tab of the run: its position in the order they opened, or its whole address or title, in
+ * which a star stands for any text.
+ */
+export type TabChoice = { index: number } | { url: string } | { title: string };
+
+/** Pixels from the left and from the top. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
 interface StepBase {
   id: string;
   note?: string;
@@ -39,7 +51,7 @@ interface StepBase {
 
 export type Step = StepBase &
   (
-    | { type: "open"; url: string }
+    | { type: "open"; url: string; newTab?: boolean }
     | { type: "click" | "dblclick"; target: Target }
     | { type: "type"; target: Target; value: string }
     | { type: "select"; target: Target; options: string[] }
@@ -56,8 +68,18 @@ export type Step = StepBase &
       }
     | { type: "wait"; ms: number }
     | { type: "waitFor"; target: Target; state: "visible" | "hidden" }
-    | { type: "scroll"; target?: Target }
-    | { type: "tab"; index: number }
+    | {
+        /** With neither `to` nor `by`: to the element, or without one to the end of the page. */
+        type: "scroll";
+        /** With `to` or `by`: scroll inside this element instead of the page. */
+        target?: Target;
+        to?: Point;
+        by?: Point;
+      }
+    | ({ type: "tab" } & TabChoice)
+    /** Without a choice, the current tab. An address or a title closes every tab that matches. */
+    | { type: "close" }
+    | ({ type: "close" } & TabChoice)
     | ({
         /** Repeats the steps up to its `end`. */
         type: "loop";
@@ -218,6 +240,23 @@ function parseTable(value: unknown, where: string): LoopTable {
   return { columns, rows };
 }
 
+function parsePoint(value: unknown, where: string): Point {
+  const raw = object(value, where);
+  const part = (name: "x" | "y") =>
+    raw[name] === undefined
+      ? 0
+      : whole(raw[name], `${where}.${name}`, -1e9, 1e9);
+  return { x: part("x"), y: part("y") };
+}
+
+function parseTabChoice(raw: Json, where: string): TabChoice {
+  if (raw.url !== undefined)
+    return { url: filled(raw.url, `${where}.url`).trim() };
+  if (raw.title !== undefined)
+    return { title: filled(raw.title, `${where}.title`).trim() };
+  return { index: whole(raw.index, `${where}.index`, 0, 50) };
+}
+
 function parseLoop(raw: Json, where: string): Omit<Loop, "id"> {
   const shared = {
     type: "loop" as const,
@@ -271,7 +310,12 @@ export function parseStep(value: unknown, where = "step"): Step {
       const url = filled(raw.url, `${where}.url`).trim();
       if (!url.startsWith("{{") && !/^https?:\/\//i.test(url))
         fail(`${where}.url`, "must start with http:// or https://");
-      return { ...base, type: "open", url };
+      return {
+        ...base,
+        type: "open",
+        url,
+        ...(raw.newTab === true ? { newTab: true } : {}),
+      };
     }
     case "click":
     case "dblclick":
@@ -335,15 +379,27 @@ export function parseStep(value: unknown, where = "step"): Step {
         return fail(`${where}.state`, "must be visible or hidden");
       return { ...base, type: "waitFor", target: target(), state: raw.state };
     case "scroll":
-      return raw.target === undefined
-        ? { ...base, type: "scroll" }
-        : { ...base, type: "scroll", target: target() };
-    case "tab":
+      if (raw.to !== undefined && raw.by !== undefined)
+        fail(where, "cannot scroll to a position and by a distance");
       return {
         ...base,
-        type: "tab",
-        index: whole(raw.index, `${where}.index`, 0, 50),
+        type: "scroll",
+        ...(raw.target === undefined ? {} : { target: target() }),
+        ...(raw.to === undefined
+          ? {}
+          : { to: parsePoint(raw.to, `${where}.to`) }),
+        ...(raw.by === undefined
+          ? {}
+          : { by: parsePoint(raw.by, `${where}.by`) }),
       };
+    case "tab":
+      return { ...base, type: "tab", ...parseTabChoice(raw, where) };
+    case "close":
+      return raw.index === undefined &&
+        raw.url === undefined &&
+        raw.title === undefined
+        ? { ...base, type: "close" }
+        : { ...base, type: "close", ...parseTabChoice(raw, where) };
     case "loop":
       return { ...base, ...parseLoop(raw, where) } as Step;
     case "end":
