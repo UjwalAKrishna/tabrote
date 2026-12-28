@@ -266,6 +266,84 @@ export function fromAutoma(data: unknown): Conversion {
     };
   };
 
+  /** Whether the run has opened a page or done something that can open a tab. */
+  const opened = () => steps.some((s) => /^(open|click)$/.test(s.type));
+
+  /** The part of a match pattern or an address that a tab choice understands. */
+  const addressOf = (text: string): string => {
+    const pattern = values(text).trim();
+    if (pattern === "") throw new Unsupported("has no address");
+    if (pattern === "<all_urls>") throw new Unsupported("means every tab");
+    // "*.example.com" includes example.com itself.
+    return pattern.replace(/^([^/]*:\/\/)\*\./, "$1*");
+  };
+
+  const convertSwitch = ({ data: d }: Block): object => {
+    const by = string(d.findTabBy) || "match-patterns";
+    if (!["match-patterns", "tab-title", "tab-index"].includes(by))
+      throw new Unsupported("switches to the next or previous tab");
+    if (!opened()) {
+      // A run has a window of its own, so there is never a tab that fits yet.
+      if (d.createIfNoMatch === true && string(d.url).trim())
+        return { type: "open", url: values(string(d.url)).trim() };
+      throw new Unsupported("switches to a tab that the run did not open");
+    }
+    if (d.createIfNoMatch === true)
+      throw new Unsupported("opens a page when no tab fits");
+    if (by === "tab-title") {
+      const title = values(string(d.tabTitle)).trim();
+      if (title === "") throw new Unsupported("has no title");
+      return { type: "tab", title };
+    }
+    if (by === "match-patterns")
+      return { type: "tab", url: addressOf(string(d.matchPattern)) };
+    notes.add(
+      "A Switch tab block counted all tabs of the window. Here only the tabs of the run count.",
+    );
+    return { type: "tab", index: fixed(d.tabIndex, "tab number") };
+  };
+
+  const convertClose = ({ data: d }: Block): object => {
+    if (d.closeType === "window") throw new Unsupported("closes a window");
+    if (d.activeTab !== false) return { type: "close" };
+    const url = addressOf(string(d.url));
+    if (!opened())
+      throw new Unsupported("closes tabs that the run did not open");
+    notes.add(
+      "A Close tab block closed every tab of the browser with its address. Here it closes only tabs of the run.",
+    );
+    return { type: "close", url };
+  };
+
+  const convertScroll = (block: Block): object => {
+    const { data: d } = block;
+    if (d.scrollIntoView === true)
+      return { type: "scroll", target: targetOf(block) };
+    const pixels = (value: unknown) => {
+      const number = value === undefined || value === "" ? 0 : Number(value);
+      if (!Number.isFinite(number))
+        throw new Unsupported("takes the distance from a variable");
+      return Math.round(number);
+    };
+    const point = { x: pixels(d.scrollX), y: pixels(d.scrollY) };
+    const relative = d.incX === true || d.incY === true;
+    if (
+      relative &&
+      ((d.incX !== true && point.x !== 0) || (d.incY !== true && point.y !== 0))
+    )
+      throw new Unsupported(
+        "scrolls by a distance one way and to a position the other",
+      );
+    const page =
+      frames.length === 0 &&
+      /^\s*(html|body)\s*$/i.test(string(block.data.selector));
+    return {
+      type: "scroll",
+      ...(page ? {} : { target: targetOf(block) }),
+      ...(relative ? { by: point } : { to: point }),
+    };
+  };
+
   const convert = (block: Block): object => {
     const { data: d } = block;
     if (
@@ -277,22 +355,39 @@ export function fromAutoma(data: unknown): Conversion {
       );
     switch (block.type) {
       case "new-tab": {
-        if (
+        frames = [];
+        const another =
           (loops.length > 0 || steps.some((s) => s.type === "open")) &&
-          d.updatePrevTab !== true
-        )
+          d.updatePrevTab !== true;
+        if (another && !usesTabs)
           notes.add(
             "A New tab block opened more tabs. Here every Open step uses the same tab.",
           );
         if (d.customUserAgent === true)
           notes.add("A custom user agent was dropped.");
-        return { type: "open", url: values(string(d.url)).trim() };
+        return {
+          type: "open",
+          url: values(string(d.url)).trim(),
+          ...(another && usesTabs ? { newTab: true } : {}),
+        };
+      }
+      case "switch-tab": {
+        const step = convertSwitch(block);
+        frames = [];
+        return step;
+      }
+      case "close-tab": {
+        const step = convertClose(block);
+        frames = [];
+        return step;
       }
       case "event-click":
         if (d.selectOption && d.selectOption !== "leftClick")
           throw new Unsupported("is not a plain left click");
         return { type: "click", target: targetOf(block) };
       case "link":
+        if (d.openInNewTab === true && usesTabs)
+          throw new Unsupported("opens its link in a new tab");
         if (d.openInNewTab === true)
           notes.add("A Link block opened a new tab. Here the link is clicked.");
         return { type: "click", target: targetOf(block) };
@@ -384,9 +479,7 @@ export function fromAutoma(data: unknown): Conversion {
         };
       }
       case "element-scroll":
-        if (d.scrollIntoView !== true)
-          throw new Unsupported("scrolls by a number of pixels");
-        return { type: "scroll", target: targetOf(block) };
+        return convertScroll(block);
       default:
         throw new Unsupported("has no equivalent step");
     }
@@ -532,6 +625,14 @@ export function fromAutoma(data: unknown): Conversion {
       `${label(block) || "A Repeat task block"} became a loop with ${times} passes in total. Check the number.`,
     );
   };
+
+  /** Whether later blocks tell the tabs apart. Otherwise one tab is enough. */
+  const usesTabs = [...nodes.values()].some((n) =>
+    blocksOf(n).some(
+      ({ type, data: d }) =>
+        /^(switch|close)-tab$/.test(type) && d.disableBlock !== true,
+    ),
+  );
 
   const seen = new Set<string>();
   let node: Json | undefined = trigger;
