@@ -1,4 +1,4 @@
-<img src="src/icons/icon.svg" alt="" width="72">
+<img src="assets/logo.svg" alt="" width="240">
 
 # tabrote
 
