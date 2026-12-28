@@ -61,6 +61,8 @@ export interface Extension {
   ) => Promise<Workflow>;
   /** Closes the browser and starts it again with the same profile. */
   restart: (closedFor: number) => Promise<Extension>;
+  /** Closes every page except the editor. */
+  tidy: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -166,6 +168,13 @@ export async function launchExtension(
       const workflow = all.find((w) => !before.has(w.id));
       if (!workflow) throw new Error("Nothing was recorded");
       return workflow;
+    },
+    async tidy() {
+      for (const page of context.pages()) {
+        // Edge opens a page of its own after a download, which cannot be closed.
+        if (page !== editor && !page.url().startsWith("edge:"))
+          await page.close();
+      }
     },
     async restart(closedFor) {
       await context.close();

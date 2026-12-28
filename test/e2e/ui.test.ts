@@ -37,9 +37,7 @@ after(async () => {
   await ext?.close();
   await site?.close();
 });
-beforeEach(async () => {
-  for (const page of ext.context.pages()) if (page !== ui) await page.close();
-});
+beforeEach(() => ext.tidy());
 
 const open = (path: string) => ({ type: "open", url: SITE + path }) as const;
 const file = (name: string, text: string) => ({
