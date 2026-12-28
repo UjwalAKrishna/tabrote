@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a change to tabrote
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        tabrote has a deliberately narrow scope, described in SPEC.md. Accounts, a cloud service, CAPTCHA handling and hiding automation from a site will not be added.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
