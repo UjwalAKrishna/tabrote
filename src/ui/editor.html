@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>tabrote</title>
+    <link rel="icon" href="icons/icon-32.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="editor.js" defer></script>
+  </head>
+  <body class="editor">
+    <nav aria-label="Workflows">
+      <header><img src="icons/icon-32.png" alt="" width="24" height="24"><h1>tabrote</h1></header>
+      <ul id="workflows"></ul>
+      <div class="stack">
+        <button type="button" id="new">New workflow</button>
+        <button type="button" id="import">Import</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden aria-label="Workflow file">
+      </div>
+    </nav>
+    <main id="main"></main>
+    <dialog id="dialog"></dialog>
+    <p id="toast" role="status"></p>
+  </body>
+</html>
