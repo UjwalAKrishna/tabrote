@@ -1,4 +1,4 @@
-import type { Selector, Step, StepType, Target } from "./model.ts";
+import type { Loop, Selector, Step, StepType, Target } from "./model.ts";
 
 export const STEP_NAMES: Record<StepType, string> = {
   open: "Open",
@@ -13,6 +13,8 @@ export const STEP_NAMES: Record<StepType, string> = {
   waitFor: "Wait for element",
   scroll: "Scroll",
   tab: "Switch tab",
+  loop: "Loop",
+  end: "End of loop",
 };
 
 export function describeSelector(selector: Selector): string {
@@ -31,11 +33,41 @@ function nameOf(target: Target | undefined): string {
     target.selectors.find((s) => s.kind === "text") ??
     target.selectors[0];
   if (!best) return "";
+  if (target.within && best.value === ":scope") return "the loop element";
   const name =
     best.kind === "css" || best.kind === "xpath"
       ? best.value
       : `"${best.value}"`;
+  if (target.within) return `${name} in the loop element`;
   return target.frames ? `${name} in a frame` : name;
+}
+
+function describeLoop(loop: Loop): string {
+  switch (loop.over) {
+    case "count": {
+      const { times, from = 1 } = loop;
+      return from === 1
+        ? `${times} ${times === 1 ? "time" : "times"}`
+        : `numbers ${from} to ${from + times - 1}`;
+    }
+    case "elements":
+      return `every ${nameOf(loop.target)}${loop.max ? `, at most ${loop.max}` : ""}`;
+    case "rows": {
+      const { rows, columns } = loop.table;
+      return rows.length === 0
+        ? "no CSV attached"
+        : `${rows.length} CSV ${rows.length === 1 ? "row" : "rows"}: ${columns.join(", ")}`;
+    }
+  }
+}
+
+/** Names a loop pass, such as "pass 2 of 5", with the outer loop first. */
+export function describePasses(
+  passes: { pass: number; total: number }[],
+): string {
+  return passes.length === 0
+    ? ""
+    : `pass ${passes.map(({ pass, total }) => `${pass} of ${total}`).join(", inner pass ")}`;
 }
 
 export function describeStep(step: Step): string {
@@ -62,6 +94,10 @@ export function describeStep(step: Step): string {
         : "to the end of the page";
     case "tab":
       return step.index === 0 ? "the first tab" : `tab ${step.index + 1}`;
+    case "loop":
+      return describeLoop(step);
+    case "end":
+      return "";
     default:
       return nameOf(step.target);
   }

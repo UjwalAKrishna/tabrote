@@ -37,6 +37,18 @@ const steps = [
   },
   { id: "11", type: "scroll" },
   { id: "12", type: "tab", index: 1 },
+  { id: "13", type: "loop", name: "n", over: "count", times: 3, from: 0 },
+  { id: "14", type: "loop", over: "elements", target, max: 9, optional: true },
+  { id: "15", type: "click", target: { ...target, within: "14" } },
+  { id: "16", type: "end" },
+  {
+    id: "17",
+    type: "loop",
+    over: "rows",
+    table: { columns: ["a", "b"], rows: [["1", "2"]] },
+  },
+  { id: "18", type: "end" },
+  { id: "19", type: "end" },
 ];
 
 test("every step type survives a round trip through a file", () => {
@@ -95,6 +107,41 @@ test("wrong input is refused with its place", () => {
       /attribute: must be text/,
     ],
     ["click", /must be an object/],
+    [{ type: "loop" }, /over: must be count, elements or rows/],
+    [{ type: "loop", over: "count", times: 0 }, /whole number from 1 to 10000/],
+    [{ type: "loop", over: "count", times: 10_001 }, /from 1 to 10000/],
+    [
+      { type: "loop", over: "elements", target, max: 10_001 },
+      /max: must be a whole number/,
+    ],
+    [
+      {
+        type: "loop",
+        over: "rows",
+        table: { columns: ["a"], rows: [["1", "2"]] },
+      },
+      /rows\[0\]: must have 1 cells/,
+    ],
+    [
+      {
+        type: "loop",
+        over: "rows",
+        table: {
+          columns: ["a"],
+          rows: [["x".repeat(99_999)]].concat(
+            Array(10).fill(["x".repeat(99_999)]),
+          ),
+        },
+      },
+      /more than 1000000 characters/,
+    ],
+    [
+      {
+        type: "click",
+        target: { ...target, within: "l", frames: [target.selectors] },
+      },
+      /iframe inside the element/,
+    ],
   ];
   for (const [value, message] of bad)
     assert.throws(
@@ -109,6 +156,15 @@ test("wrong input is refused with its place", () => {
     () => parseWorkflow({ name: "x", steps: [steps[0], steps[0]] }),
     /same id/,
   );
+  for (const types of [["loop"], ["end"], ["end", "loop"]])
+    assert.throws(
+      () =>
+        parseWorkflow({
+          name: "x",
+          steps: types.map((type) => ({ type, over: "count", times: 1 })),
+        }),
+      /a loop has no end/,
+    );
   assert.throws(
     () => fromFile({ format: "tabrote", version: 2, workflows: [] }),
     /version 2/,

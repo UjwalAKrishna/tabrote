@@ -1,5 +1,7 @@
 /** The workflow format. Everything stored, imported or exported passes through `parseWorkflow`. */
 
+import { pairs } from "./loops.ts";
+
 export type SelectorKind = "css" | "text" | "label" | "xpath";
 
 export interface Selector {
@@ -17,6 +19,14 @@ export interface Target {
   frames?: Selector[][];
   /** Take the first match instead of requiring exactly one. */
   first?: boolean;
+  /** Id of a loop over elements around the step. The selectors look inside the element of its pass. */
+  within?: string;
+}
+
+/** Rows that belong to the workflow, read from a CSV file. */
+export interface LoopTable {
+  columns: string[];
+  rows: string[][];
 }
 
 interface StepBase {
@@ -48,7 +58,20 @@ export type Step = StepBase &
     | { type: "waitFor"; target: Target; state: "visible" | "hidden" }
     | { type: "scroll"; target?: Target }
     | { type: "tab"; index: number }
+    | ({
+        /** Repeats the steps up to its `end`. */
+        type: "loop";
+        /** Holds the number of the pass inside the loop. */
+        name?: string;
+      } & (
+        | { over: "count"; times: number; from?: number }
+        | { over: "elements"; target: Target; max?: number }
+        | { over: "rows"; table: LoopTable }
+      ))
+    | { type: "end" }
   );
+
+export type Loop = Extract<Step, { type: "loop" }>;
 
 export type StepType = Step["type"];
 
@@ -77,6 +100,9 @@ export interface Workflow {
 export const DEFAULT_TIMEOUT = 10_000;
 export const MAX_TIMEOUT = 300_000;
 export const MAX_WAIT = 600_000;
+/** Passes of all loops together in one run. */
+export const MAX_PASSES = 10_000;
+const MAX_TABLE_TEXT = 1_000_000;
 
 export const newId = (): string => crypto.randomUUID().slice(0, 8);
 
@@ -163,7 +189,70 @@ function parseTarget(value: unknown, where: string): Target {
       );
   }
   if (raw.first === true) target.first = true;
+  if (raw.within !== undefined) {
+    target.within = filled(raw.within, `${where}.within`, 64);
+    if (target.frames)
+      fail(where, "cannot name an iframe inside the element of a loop");
+  }
   return target;
+}
+
+function parseTable(value: unknown, where: string): LoopTable {
+  const raw = object(value, where);
+  const columns = list(raw.columns, `${where}.columns`, 200).map((name, i) =>
+    columnName(name, `${where}.columns[${i}]`),
+  );
+  if (new Set(columns).size !== columns.length)
+    fail(`${where}.columns`, "has two columns with the same name");
+  let size = 0;
+  const rows = list(raw.rows, `${where}.rows`, MAX_PASSES).map((row, i) => {
+    const at = `${where}.rows[${i}]`;
+    const cells = list(row, at, 200).map((cell) => text(cell, at));
+    if (cells.length !== columns.length)
+      fail(at, `must have ${columns.length} cells`);
+    size += cells.reduce((sum, cell) => sum + cell.length, 0);
+    return cells;
+  });
+  if (size > MAX_TABLE_TEXT)
+    fail(where, `has more than ${MAX_TABLE_TEXT} characters`);
+  return { columns, rows };
+}
+
+function parseLoop(raw: Json, where: string): Omit<Loop, "id"> {
+  const shared = {
+    type: "loop" as const,
+    ...(raw.name === undefined
+      ? {}
+      : { name: columnName(raw.name, `${where}.name`) }),
+  };
+  switch (raw.over) {
+    case "count":
+      return {
+        ...shared,
+        over: "count",
+        times: whole(raw.times, `${where}.times`, 1, MAX_PASSES),
+        ...(raw.from === undefined
+          ? {}
+          : { from: whole(raw.from, `${where}.from`, -1e9, 1e9) }),
+      } as Omit<Loop, "id">;
+    case "elements":
+      return {
+        ...shared,
+        over: "elements",
+        target: parseTarget(raw.target, `${where}.target`),
+        ...(raw.max === undefined
+          ? {}
+          : { max: whole(raw.max, `${where}.max`, 1, MAX_PASSES) }),
+      } as Omit<Loop, "id">;
+    case "rows":
+      return {
+        ...shared,
+        over: "rows",
+        table: parseTable(raw.table, `${where}.table`),
+      } as Omit<Loop, "id">;
+    default:
+      return fail(`${where}.over`, "must be count, elements or rows");
+  }
 }
 
 export function parseStep(value: unknown, where = "step"): Step {
@@ -255,6 +344,10 @@ export function parseStep(value: unknown, where = "step"): Step {
         type: "tab",
         index: whole(raw.index, `${where}.index`, 0, 50),
       };
+    case "loop":
+      return { ...base, ...parseLoop(raw, where) } as Step;
+    case "end":
+      return { id: base.id, type: "end" };
     default:
       return fail(where, `unknown step type ${JSON.stringify(raw.type)}`);
   }
@@ -308,6 +401,7 @@ export function parseWorkflow(value: unknown, where = "workflow"): Workflow {
   );
   if (new Set(steps.map((s) => s.id)).size !== steps.length)
     fail(where, "two steps have the same id");
+  if (!pairs(steps)) fail(where, "a loop has no end, or an end has no loop");
   const workflow: Workflow = {
     id: raw.id === undefined ? newId() : filled(raw.id, `${where}.id`, 64),
     name: filled(raw.name, `${where}.name`, 200).trim(),
