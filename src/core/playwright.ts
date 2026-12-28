@@ -3,10 +3,12 @@ import {
   MAX_PASSES,
   type Selector,
   type Step,
+  type TabChoice,
   type Target,
   type Workflow,
 } from "./model.ts";
 import { outputColumns } from "./run.ts";
+import { choiceOf } from "./tabs.ts";
 import { neededInputs, parts, valuesOfPass } from "./template.ts";
 
 /** Loops around the step being written: the id of the loop step and the number in its variables. */
@@ -85,6 +87,14 @@ function origin(
     : 'missing("The step looks inside the element of a loop, but it is not in that loop")';
 }
 
+/** A tab choice as arguments: what to compare, and with what. */
+function tabArguments(choice: TabChoice): string {
+  if ("index" in choice) return `"number", ${choice.index}`;
+  return "url" in choice
+    ? `"address", ${expression(choice.url, true)}`
+    : `"title", ${expression(choice.title)}`;
+}
+
 function lines(
   step: Exclude<Step, { type: "loop" | "end" }>,
   timeoutMs: number,
@@ -103,6 +113,7 @@ function lines(
   switch (step.type) {
     case "open":
       return [
+        ...(step.newTab ? ["page = await newTab();"] : []),
         `await page.goto(${expression(step.url, true)}, { waitUntil: "domcontentloaded" });`,
       ];
     case "click":
@@ -152,7 +163,16 @@ function lines(
           ? `${find(step.target, ", any: true")};`
           : `await gone(async () => ${origin(step.target, around, 0)}, ${pathTo(step.target)}, ${timeout});`,
       ];
-    case "scroll":
+    case "scroll": {
+      if (step.to || step.by) {
+        const box = step.target
+          ? find(step.target, ", hidden: true")
+          : 'page.locator("html")';
+        const { x, y } = step.to ?? step.by ?? { x: 0, y: 0 };
+        return [
+          `await scroll(${box}, ${x}, ${y}, ${step.by !== undefined}, ${timeout});`,
+        ];
+      }
       return step.target
         ? [
             `await (${find(step.target, ", hidden: true")}).scrollIntoViewIfNeeded(${limit});`,
@@ -160,8 +180,17 @@ function lines(
         : [
             "await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));",
           ];
+    }
     case "tab":
-      return [`page = await tab(${step.index}, ${timeout});`];
+      return [
+        `page = await enter((await findTabs(${tabArguments(choiceOf(step) as TabChoice)}, ${timeout}))[0]);`,
+      ];
+    case "close": {
+      const choice = choiceOf(step);
+      return [
+        `page = await closeTabs(${choice ? `await findTabs(${tabArguments(choice)}, ${timeout})` : "[page]"});`,
+      ];
+    }
   }
 }
 
@@ -218,17 +247,70 @@ async function gone(start, path, timeout) {
 }
 `;
 
-const TAB = `
-/** Waits for the tab with this number, in the order they opened. */
-async function tab(index, timeout) {
-  const end = Date.now() + timeout;
-  while (!context.pages()[index]) {
-    if (Date.now() > end) throw new Error("Tab " + (index + 1) + " did not open");
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  const next = context.pages()[index];
+const TABS = `
+/** Tabs the script was in before the current one, latest last. */
+let before = [];
+
+async function enter(next) {
+  if (next !== page) before = [...before.filter((tab) => tab !== next), page];
   await next.waitForLoadState("domcontentloaded");
   return next;
+}
+`;
+
+const NEW_TAB = `
+/** Opens a tab, unless nothing has been opened in the current one. */
+const newTab = async () => (page.url() === "about:blank" ? page : enter(await context.newPage()));
+`;
+
+const FIND_TABS = `
+/** Waits for open tabs with this number, in the order they opened, or this address or title. */
+async function findTabs(what, wanted, timeout) {
+  const end = Date.now() + timeout;
+  // A star stands for any text.
+  const pattern = new RegExp("^" + String(wanted).trim().split("*").map((text) => text.replace(/[.+?^\${}()|[\\]\\\\/]/g, "\\\\$&")).join("[^]*") + "$");
+  const fits = async (tab, i) => {
+    if (what === "number") return i === wanted;
+    if (what === "title") return pattern.test((await tab.title().catch(() => "")).trim());
+    return pattern.test(String(wanted).includes("#") ? tab.url() : tab.url().replace(/#.*/, ""));
+  };
+  for (;;) {
+    const found = [];
+    for (const [i, tab] of context.pages().entries()) if (await fits(tab, i)) found.push(tab);
+    if (found.length > 0) return found;
+    if (Date.now() > end) throw new Error("There is no open tab with the " + what + " " + (what === "number" ? wanted + 1 : wanted));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+`;
+
+const CLOSE_TABS = `
+/** Closes tabs and gives the one to go on in: the one used before, or an empty one after the last. */
+async function closeTabs(tabs) {
+  for (const tab of tabs) await tab.close();
+  if (!page.isClosed()) return page;
+  before = before.filter((tab) => !tab.isClosed());
+  return before.pop() ?? context.pages().at(-1) ?? context.newPage();
+}
+`;
+
+const SCROLL = `
+/** Scrolls by a distance, or to a position. Waits a little for a page that grows while it is scrolled. */
+async function scroll(box, x, y, by, timeout) {
+  await box.evaluate(async (el, { x, y, by, timeout }) => {
+    if (/^(html|body)$/.test(el.localName)) el = document.scrollingElement ?? el;
+    if (by) return el.scrollBy({ left: x, top: y, behavior: "instant" });
+    const end = Date.now() + timeout;
+    let height = 0;
+    let grown = 0;
+    do {
+      el.scrollTo({ left: x, top: y, behavior: "instant" });
+      if (el.scrollHeight - el.clientHeight >= y) return;
+      if (el.scrollHeight !== height) grown = Date.now();
+      height = el.scrollHeight;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (Date.now() < end && Date.now() - grown < 1000);
+  }, { x, y, by, timeout });
 }
 `;
 
@@ -478,7 +560,7 @@ export function toPlaywright(workflow: Workflow): string {
 // Run: node <this file>${names.length > 0 ? " [inputs.json]" : ""}
 import { chromium } from "playwright";
 ${names.length > 0 ? 'import { readFile } from "node:fs/promises";\n' : ""}
-${setup.length > 0 ? `${setup.join("\n")}\n\n` : ""}${code.includes("whole(") ? WHOLE : ""}${HELPERS}${has((s) => s.type === "waitFor" && s.state === "hidden") ? GONE : ""}${has((s) => s.type === "tab") ? TAB : ""}${loops ? LOOPS : ""}${code.includes("startLoop(") ? ITEMS : ""}${code.includes("missing(") ? MISSING : ""}${loops && extracts ? JOIN : ""}
+${setup.length > 0 ? `${setup.join("\n")}\n\n` : ""}${code.includes("whole(") ? WHOLE : ""}${HELPERS}${has((s) => s.type === "waitFor" && s.state === "hidden") ? GONE : ""}${/\b(enter|newTab|closeTabs)\(/.test(code) ? TABS : ""}${code.includes("newTab()") ? NEW_TAB : ""}${code.includes("findTabs(") ? FIND_TABS : ""}${code.includes("closeTabs(") ? CLOSE_TABS : ""}${code.includes("await scroll(") ? SCROLL : ""}${loops ? LOOPS : ""}${code.includes("startLoop(") ? ITEMS : ""}${code.includes("missing(") ? MISSING : ""}${loops && extracts ? JOIN : ""}
 const browser = await chromium.launch({ headless: process.env.HEADLESS === "1" });
 const context = await browser.newContext();
 let page = await context.newPage();
