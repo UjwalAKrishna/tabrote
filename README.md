@@ -1,3 +1,131 @@
+<img src="src/icons/icon.svg" alt="" width="72">
+
 # tabrote
 
-Browser task recorder that runs on your own machine. See [SPEC.md](SPEC.md).
+Records a task in your browser, replays it, runs it once per CSV row, and says why a step failed. A Chrome and Edge extension with no server and no account.
+
+[![CI](https://img.shields.io/github/actions/workflow/status/UjwalAKrishna/tabrote/ci.yml?branch=main&label=CI)](https://github.com/UjwalAKrishna/tabrote/actions/workflows/ci.yml)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+
+**Install:** download the zip from [Releases](https://github.com/UjwalAKrishna/tabrote/releases), unzip it, and load the folder with *Load unpacked* on `chrome://extensions` (Developer mode on). Or build it:
+
+```sh
+git clone https://github.com/UjwalAKrishna/tabrote && cd tabrote && npm ci && npm run build
+```
+
+and load `dist/extension`. There is no store listing yet. Needs Chrome or Edge 125 or later; building needs Node.js 22.18 or later.
+
+[![Recording a form, repairing a step, and running it over a CSV](assets/demo.gif)](assets/demo.mp4)
+
+## Quick start
+
+1. Open the page where your task starts, click the tabrote icon and choose **Record this tab**.
+2. Do the task once. To keep a value, press **Read text** in the bar at the bottom of the page and click the value.
+3. Press **Stop**. The editor opens with the steps.
+4. Press **Run**. The task runs in a window of its own, and the values appear under **Results**.
+
+## When a step fails
+
+Press **Debug** to pause before the first step, or click the dot next to a step to pause there. A failed step shows the reason and what each selector found:
+
+```text
+Another element covers it: div#cookies.
+#book                       no match
+text button "Book pickup"   1 match, chosen
+```
+
+Change the step, or press **Choose element** and click the right one in the page. Then **Retry**, **Skip** or **Stop**.
+
+Every element step has several selectors, tried in order. A selector counts only if it matches exactly one element, unless you tick *Use the first match when there are several*. If a later selector had to help out, the step is marked and **Use it first** moves that selector up.
+
+| Kind | Finds | Example |
+| :-- | :-- | :-- |
+| CSS | a CSS selector; ` >>> ` enters an open shadow root | `my-form >>> #save` |
+| Label | a field by its label | `Email` |
+| Text | an element by its whole text | `Send order` |
+| XPath | an XPath expression | `//table//tr[2]/td[1]` |
+
+## Steps
+
+Open, click, double click, type, select, check, press key, extract, wait, wait for element, scroll, switch tab. Each step waits up to 10 seconds for its element, which you can change per workflow or per step. Opening a page may take at least 30 seconds. With *Go on if this step fails* a step does not stop the run.
+
+**Extract** reads the text, the value or an attribute of one element, or of all that match. Several lists in one run are joined by position: first with first, second with second.
+
+## Inputs and CSV
+
+Write `{{name}}` in a step to use an input. **Run** asks for missing values. **Run over CSV** takes them from a file whose first line has the column names, and runs the workflow once per row. A failed row is reported in the results and the next row starts. A value extracted earlier in the same run can be used the same way.
+
+Inside an address, values are percent-encoded, except at the very start of the address.
+
+Results can be downloaded as CSV with the input columns, the extracted columns, a status and the error. Cells that a spreadsheet would run as a formula get a leading apostrophe; you can turn that off. The last 30 runs are kept.
+
+## Passwords
+
+Password fields, card numbers and one-time codes are not recorded. They become secret inputs. A secret that you save as an input value is stored **unencrypted** in your browser profile. It is left out of exports.
+
+## Schedules
+
+Every few minutes, or at a time on chosen weekdays, but only while the browser is open. If a time passed while it was closed, one run starts when it opens again; if several workflows were due, each runs once. One run happens at a time and scheduled runs wait for their turn. Schedules are not part of an exported file.
+
+## Playwright export
+
+**Export Playwright** writes a script that needs only the `playwright` package and keeps the fallback selectors:
+
+```sh
+npm install playwright && npx playwright install chromium
+node book-a-pickup.mjs inputs.json
+```
+
+`inputs.json` is one object, such as `{"name": "Ada Lovelace"}`, and is only needed for workflows with inputs. The script makes one run and prints the extracted records as JSON. Set `HEADLESS=1` to hide the browser. The script starts without your logins.
+
+## Import from Automa
+
+**Import** reads a tabrote file or a workflow exported from Automa. You see the sites it opens and everything that was not converted before you save it. Nothing runs on import.
+
+| Automa block | Here |
+| :-- | :-- |
+| New tab | open |
+| Click element, Link | click (left click only) |
+| Forms | type, select, check, or extract the value |
+| Press key | press key (single keys only) |
+| Delay | wait |
+| Get text, Attribute value | extract |
+| Element exists | wait for element; only the path where it exists is followed |
+| Scroll element | scroll, if it scrolls the element into view |
+| Switch frame, blocks group | included in the steps |
+
+Conversion follows one straight path. It stops at the first loop or condition, because tabrote has neither. All other blocks, such as custom JavaScript, HTTP requests, Google Sheets and switching tabs, are listed and left out.
+
+There is no public description of the format. The field names were read from workflow files that people have published on GitHub, and no Automa code was used. In a check with 122 such files that contain a block list, 120 were read (the other two use an older layout and are refused with a message), but only 16 converted completely; loops were the most common obstacle. The converted workflows were not run against the sites they were made for. The files are not included here, and the ones in the tests are written by hand.
+
+tabrote is not affiliated with Automa.
+
+## Limits
+
+- Clicks and keys are sent by a script, not by the browser itself. Some sites ignore such events, and some browser reactions to a real click do not happen. tabrote does not hide that a page is automated and does not deal with CAPTCHAs.
+- Not supported: loops, conditions, custom JavaScript, file uploads, drag and drop, hover, dialogs opened by `alert` or `confirm`, closed shadow roots, and iframes inside shadow roots.
+- An HTTP error page counts as loaded. Add a *wait for element* step to be sure that you are on the right page.
+- Browser pages and the extension stores cannot be recorded.
+- Pages change. Fallback selectors help with small changes, not with a redesign.
+
+Automate only sites where you are allowed to.
+
+## Permissions
+
+| Permission | Why |
+| :-- | :-- |
+| access to all `http` and `https` sites | a workflow can start on any site; you can narrow this in the browser |
+| `scripting` | runs the recorder and the steps in the tab being recorded or replayed, and only there |
+| `webNavigation` | follows page loads, iframes and tabs that the task opens |
+| `storage` | keeps workflows and results on this device |
+| `alarms` | schedules |
+
+The extension's own pages and its worker run under `connect-src 'none'`. The pages you automate load as usual, and a workflow sends to them whatever its steps contain. Read a workflow from someone else before you run it: it acts with your logins.
+
+## Development
+
+`npm run lint`, `npm run typecheck`, `npm test`, and `npm run test:e2e` for the browser tests. `npm run build` writes the extension, the zip and its SHA-256 to `dist/`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SPEC.md](SPEC.md).
+
+## Licence
+
+[MIT](LICENSE)
