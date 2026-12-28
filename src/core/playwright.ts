@@ -1,8 +1,18 @@
-import type { Selector, Step, Target, Workflow } from "./model.ts";
+import {
+  type Loop,
+  MAX_PASSES,
+  type Selector,
+  type Step,
+  type Target,
+  type Workflow,
+} from "./model.ts";
 import { outputColumns } from "./run.ts";
-import { neededInputs, parts } from "./template.ts";
+import { neededInputs, parts, valuesOfPass } from "./template.ts";
 
-const quote = (value: string) =>
+/** Loops around the step being written: the id of the loop step and the number in its variables. */
+type Around = { id: string; n: number }[];
+
+const quote = (value: string | Record<string, string>) =>
   JSON.stringify(value)
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
@@ -49,13 +59,41 @@ function prefixed(engine: string, value: string): string {
 const candidates = (selectors: Selector[]) =>
   `[${selectors.map((s) => `(at) => at${locator(s)}`).join(", ")}]`;
 
-function place(target: Target, options: string): string {
-  const frames = (target.frames ?? []).map(candidates);
-  return `await find(page, [${[...frames, candidates(target.selectors)].join(", ")}], ${options})`;
+/** Selectors of a target as they have to be written inside a loop element. */
+const own = ({ selectors, within }: Target): Selector[] =>
+  within
+    ? selectors.map((s) =>
+        s.kind === "xpath"
+          ? { ...s, value: s.value.replace(/^(\(*)\//, "$1./") }
+          : s,
+      )
+    : selectors;
+
+const pathTo = (target: Target) =>
+  `[${[...(target.frames ?? []), own(target)].map(candidates).join(", ")}]`;
+
+/** Where the search for a target starts: the page, or the element of a loop pass. */
+function origin(
+  target: Target,
+  around: Around,
+  timeout: number | string,
+): string {
+  if (!target.within) return "page";
+  const loop = around.find(({ id }) => id === target.within);
+  return loop
+    ? `await item(loop${loop.n}, pass${loop.n}, ${timeout})`
+    : 'missing("The step looks inside the element of a loop, but it is not in that loop")';
 }
 
-function lines(step: Step, timeoutMs: number): string[] {
+function lines(
+  step: Exclude<Step, { type: "loop" | "end" }>,
+  timeoutMs: number,
+  around: Around,
+): string[] {
   const timeout = step.timeoutMs ?? timeoutMs;
+  const n = around.at(-1)?.n ?? "";
+  const place = (target: Target, options: string) =>
+    `await find(${origin(target, around, timeout)}, ${pathTo(target)}, ${options})`;
   const find = (target: Target, extra = "") =>
     place(
       target,
@@ -100,10 +138,10 @@ function lines(step: Step, timeoutMs: number): string[] {
             : "el.innerText.trim()";
       return step.all
         ? [
-            `lists[${quote(step.column)}] = await (${find(step.target, ", all: true")}).evaluateAll((els) => els.map((el) => ${read}));`,
+            `lists${n}[${quote(step.column)}] = await (${find(step.target, ", all: true")}).evaluateAll((els) => els.map((el) => ${read}));`,
           ]
         : [
-            `values[${quote(step.column)}] = single[${quote(step.column)}] = await (${find(step.target, ", hidden: true")}).evaluate((el) => ${read});`,
+            `values[${quote(step.column)}] = single${n}[${quote(step.column)}] = await (${find(step.target, ", hidden: true")}).evaluate((el) => ${read});`,
           ];
     }
     case "wait":
@@ -112,7 +150,7 @@ function lines(step: Step, timeoutMs: number): string[] {
       return [
         step.state === "visible"
           ? `${find(step.target, ", any: true")};`
-          : `await gone(page, [${[...(step.target.frames ?? []), step.target.selectors].map(candidates).join(", ")}], ${timeout});`,
+          : `await gone(async () => ${origin(step.target, around, 0)}, ${pathTo(step.target)}, ${timeout});`,
       ];
     case "scroll":
       return step.target
@@ -148,10 +186,10 @@ async function pick(at, candidates, options) {
 }
 
 /** Walks through the iframes, then finds the element. Tries the candidates in turn until the time is up. */
-async function find(page, path, options) {
+async function find(start, path, options) {
   const end = Date.now() + options.timeout;
   do {
-    let at = page;
+    let at = start;
     for (const [i, candidates] of path.entries()) {
       const last = i === path.length - 1;
       const found = await pick(at, candidates, last ? options : { hidden: true, first: options.first });
@@ -170,9 +208,10 @@ async function find(page, path, options) {
 
 const GONE = `
 /** Waits until nothing visible matches any more. */
-async function gone(page, path, timeout) {
+async function gone(start, path, timeout) {
   const end = Date.now() + timeout;
-  while (await find(page, path, { timeout: 0, any: true }).then(() => true, () => false)) {
+  const visible = async () => find(await start(), path, { timeout: 0, any: true });
+  while (await visible().then(() => true, () => false)) {
     if (Date.now() > end) throw new Error("The element is still visible after " + timeout + " ms");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -204,6 +243,169 @@ const records = length === 0
 console.log(JSON.stringify(records, null, 2));
 `;
 
+const LOOPS = `
+let passes = 0;
+/** Counts the passes of all loops, so that the script cannot go on without end. */
+function reserve(count) {
+  passes += count;
+  if (passes > ${MAX_PASSES}) throw new Error("The loops would make " + passes + " passes. The limit is ${MAX_PASSES}");
+  return count;
+}
+`;
+
+const ITEMS = `
+/** Finds the elements of a loop and marks them, so that others may disappear in between. */
+async function startLoop(mark, start, path, timeout, max) {
+  const options = { timeout, all: true };
+  const loop = { mark, start, path, found: 0, count: 0 };
+  const list = await find(await start(timeout), path, options);
+  loop.found = await number(list, mark);
+  loop.count = reserve(Math.min(loop.found, max));
+  return loop;
+}
+
+const number = (list, mark) =>
+  list.evaluateAll((els, name) => {
+    for (const el of els[0]?.getRootNode().querySelectorAll("[" + name + "]") ?? []) el.removeAttribute(name);
+    for (const [i, el] of els.entries()) el.setAttribute(name, i);
+    return els.length;
+  }, mark);
+
+/** The element of a loop pass. After a page load the list is numbered again if it is as long as before. */
+async function item(loop, index, timeout) {
+  const end = Date.now() + timeout;
+  let now = 0;
+  do {
+    const at = await loop.start(Math.max(0, end - Date.now()));
+    const marked = at.locator("[" + loop.mark + '="' + index + '"]');
+    if ((await marked.count()) === 1) return marked;
+    const list = await find(at, loop.path, { timeout: 0, all: true }).catch(() => undefined);
+    now = list ? await list.count() : 0;
+    if (now === loop.found) {
+      await number(list, loop.mark);
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < end);
+  throw new Error("The loop started with " + loop.found + " elements and the page has " + now + " now");
+}
+`;
+
+const MISSING = `
+function missing(reason) {
+  throw new Error(reason);
+}
+`;
+
+const JOIN = `
+/** Joins lists by position, adds the records of the loops inside, and repeats single values on all. */
+function join(single, lists, rows) {
+  const length = Math.max(0, ...Object.values(lists).map((list) => list.length));
+  const joined = Array.from({ length }, (_, i) =>
+    Object.fromEntries(Object.entries(lists).map(([name, list]) => [name, list[i] ?? ""])));
+  const all = [...joined, ...rows].map((row) => ({ ...single, ...row }));
+  return all.length === 0 && Object.keys(single).length > 0 ? [single] : all;
+}
+`;
+
+/** Writes the steps, with a block for each loop. */
+function writeSteps(workflow: Workflow, extracts: boolean): string {
+  const result: string[] = [];
+  const around: Around = [];
+  let count = 0;
+  const put = (...code: string[]) => {
+    const space = "  ".repeat(around.length + 1);
+    result.push(...code.map((line) => space + line));
+  };
+  const optional = (code: string[]) => [
+    "try {",
+    ...code.map((line) => `  ${line}`),
+    "} catch (error) {",
+    '  console.error("Skipped an optional step: " + error.message);',
+    "}",
+  ];
+
+  const begin = (loop: Loop) => {
+    count++;
+    const n = count;
+    let total: string;
+    let values: string;
+    const name = loop.name === undefined ? "" : quote(loop.name);
+    if (loop.over === "elements") {
+      const { target } = loop;
+      const timeout = loop.timeoutMs ?? workflow.timeoutMs;
+      const frames = (target.frames ?? []).map(candidates);
+      const start = target.within
+        ? origin(target, around, "timeout")
+        : frames.length > 0
+          ? `(await find(page, [${frames.join(", ")}], { timeout, hidden: true${target.first ? ", first: true" : ""} })).contentFrame()`
+          : "page";
+      const code = `loop${n} = await startLoop("data-tabrote-${n}", async (timeout) => ${start}, [${candidates(own(target))}], ${timeout}, ${loop.max ?? "Infinity"});`;
+      if (loop.optional)
+        put(`let loop${n} = { count: 0 };`, ...optional([code]));
+      else put(`const ${code}`);
+      total = `loop${n}.count`;
+      values = name && `{ ${name}: String(pass${n} + 1) }`;
+    } else if (loop.over === "count") {
+      put(`const count${n} = reserve(${loop.times});`);
+      total = `count${n}`;
+      values = name && `{ ${name}: String(pass${n} + ${loop.from ?? 1}) }`;
+    } else {
+      const rows = loop.table.rows.map((_, i) => valuesOfPass(loop, i));
+      if (rows.length === 0 && !loop.optional)
+        put('throw new Error("No CSV is attached to this loop");');
+      put(
+        `const table${n} = [`,
+        ...rows.map((row) => `  ${quote(row)},`),
+        "];",
+        `reserve(table${n}.length);`,
+      );
+      total = `table${n}.length`;
+      values = `table${n}[pass${n}]`;
+    }
+    put(
+      `const before${n} = { ...values };`,
+      `for (let pass${n} = 0; pass${n} < ${total}; pass${n}++) {`,
+    );
+    around.push({ id: loop.id, n });
+    put(
+      `values = { ...before${n} };`,
+      `scopes.push(${values || "{}"});`,
+      ...(extracts
+        ? [
+            `const single${n} = {};`,
+            `const lists${n} = {};`,
+            `const rows${n} = [];`,
+          ]
+        : []),
+    );
+  };
+
+  for (const step of workflow.steps) {
+    if (step.type === "end") {
+      const n = around.at(-1)?.n;
+      const outer = around.at(-2)?.n ?? "";
+      put(
+        ...(extracts
+          ? [`rows${outer}.push(...join(single${n}, lists${n}, rows${n}));`]
+          : []),
+        "scopes.pop();",
+      );
+      around.pop();
+      put("}");
+      continue;
+    }
+    if (step.note) put(`// ${step.note.replace(/[\r\n\u2028\u2029]+/g, " ")}`);
+    if (step.type === "loop") {
+      begin(step);
+      continue;
+    }
+    const code = lines(step, workflow.timeoutMs, around);
+    put(...(step.optional ? optional(code) : code));
+  }
+  return result.join("\n");
+}
+
 /** A standalone script that needs only the `playwright` package. */
 export function toPlaywright(workflow: Workflow): string {
   const names = neededInputs(workflow);
@@ -221,23 +423,8 @@ export function toPlaywright(workflow: Workflow): string {
   const title = workflow.name.replace(/[\r\n\u2028\u2029]+/g, " ");
   const extracts = outputColumns(workflow.steps).length > 0;
   const has = (test: (step: Step) => boolean) => workflow.steps.some(test);
-  const body = workflow.steps.flatMap((step) => {
-    const code = lines(step, workflow.timeoutMs);
-    const note = step.note
-      ? [`  // ${step.note.replace(/[\r\n\u2028\u2029]+/g, " ")}`]
-      : [];
-    return step.optional
-      ? [
-          ...note,
-          "  try {",
-          ...code.map((line) => `    ${line}`),
-          "  } catch (error) {",
-          '    console.error("Skipped an optional step: " + error.message);',
-          "  }",
-        ]
-      : [...note, ...code.map((line) => `  ${line}`)];
-  });
-  const code = body.join("\n");
+  const loops = has((step) => step.type === "loop");
+  const code = writeSteps(workflow, extracts);
   const reads = code.includes('value("');
   const setup = [
     ...(names.length > 0
@@ -248,9 +435,9 @@ export function toPlaywright(workflow: Workflow): string {
             : []),
         ]
       : []),
-    ...(reads || extracts
+    ...(reads || extracts || loops
       ? [
-          `const values = {${defaults.length > 0 ? `\n${defaults.join("\n")}\n` : ""}};`,
+          `${loops ? "let" : "const"} values = {${defaults.length > 0 ? `\n${defaults.join("\n")}\n` : ""}};`,
         ]
       : []),
     ...(names.length > 0
@@ -258,22 +445,40 @@ export function toPlaywright(workflow: Workflow): string {
           'if (process.argv[2]) Object.assign(values, JSON.parse(await readFile(process.argv[2], "utf8")));',
         ]
       : []),
+    ...(loops
+      ? [
+          "/** Values of the loops being run, innermost last. */",
+          "const scopes = [];",
+        ]
+      : []),
     ...(reads
       ? [
           "function value(name) {",
+          ...(loops
+            ? [
+                "  const scope = scopes.findLast((own) => Object.hasOwn(own, name));",
+                "  if (scope) return scope[name];",
+              ]
+            : []),
           '  if (values[name] === undefined) throw new Error("There is no value for " + name);',
           "  return String(values[name]);",
           "}",
         ]
       : []),
-    ...(extracts ? ["const single = {};", "const lists = {};"] : []),
+    ...(extracts
+      ? [
+          "const single = {};",
+          "const lists = {};",
+          ...(loops ? ["const rows = [];"] : []),
+        ]
+      : []),
   ];
   return `// ${title}
 // Exported from tabrote. Setup: npm install playwright && npx playwright install chromium
 // Run: node <this file>${names.length > 0 ? " [inputs.json]" : ""}
 import { chromium } from "playwright";
 ${names.length > 0 ? 'import { readFile } from "node:fs/promises";\n' : ""}
-${setup.length > 0 ? `${setup.join("\n")}\n\n` : ""}${code.includes("whole(") ? WHOLE : ""}${HELPERS}${has((s) => s.type === "waitFor" && s.state === "hidden") ? GONE : ""}${has((s) => s.type === "tab") ? TAB : ""}
+${setup.length > 0 ? `${setup.join("\n")}\n\n` : ""}${code.includes("whole(") ? WHOLE : ""}${HELPERS}${has((s) => s.type === "waitFor" && s.state === "hidden") ? GONE : ""}${has((s) => s.type === "tab") ? TAB : ""}${loops ? LOOPS : ""}${code.includes("startLoop(") ? ITEMS : ""}${code.includes("missing(") ? MISSING : ""}${loops && extracts ? JOIN : ""}
 const browser = await chromium.launch({ headless: process.env.HEADLESS === "1" });
 const context = await browser.newContext();
 let page = await context.newPage();
@@ -282,5 +487,5 @@ ${code}
 } finally {
   await browser.close();
 }
-${extracts ? RECORDS : ""}`;
+${!extracts ? "" : loops ? "\nconsole.log(JSON.stringify(join(single, lists, rows), null, 2));\n" : RECORDS}`;
 }
