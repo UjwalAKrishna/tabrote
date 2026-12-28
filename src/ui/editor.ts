@@ -91,16 +91,23 @@ async function attempt<T>(work: () => Promise<T> | T): Promise<T | undefined> {
   }
 }
 
+let edits = 0;
+let unsaved = 0;
 /** Shows the change at once and saves it. A refused change is taken back. */
 function edit(workflow: Workflow): void {
-  const before = workflows[workflow.id];
+  edits++;
+  unsaved++;
   workflows[workflow.id] = workflow;
+  waitingToDraw = true;
   setTimeout(render);
-  ask({ from: "ui", type: "save", workflow }).catch((error) => {
-    toast(error instanceof Error ? error.message : String(error));
-    if (before) workflows[workflow.id] = before;
-    render();
-  });
+  ask({ from: "ui", type: "save", workflow })
+    .catch((error) =>
+      toast(error instanceof Error ? error.message : String(error)),
+    )
+    .finally(() => {
+      unsaved--;
+      void read();
+    });
 }
 
 function editSteps(id: string, change: (steps: Step[]) => Step[]): void {
@@ -951,8 +958,94 @@ function workflowView(workflow: Workflow): HTMLElement[] {
 
 const FOCUSABLE = "button, input, select, summary";
 
-/** Draws everything again and puts the focus, and text being typed, back where it was. */
+/*
+ * Drawing replaces every control. A click is lost if its button is replaced between press and
+ * release, and leaving a field by clicking a button saves the field and draws. So drawing waits
+ * until the press is over, and the click is then given to the new button, which knows the saved
+ * field. The same goes for choosing an option.
+ */
+let pressed = false;
+let waitingToDraw = false;
+
 function render(): void {
+  waitingToDraw = true;
+  if (!pressed) draw();
+}
+
+function release(): void {
+  pressed = false;
+  if (waitingToDraw) render();
+}
+
+/** Draws, and gives the control that took the place of the old one. */
+function replaced(target: EventTarget | null): HTMLElement | undefined {
+  const label =
+    target instanceof Element ? target.closest("label")?.control : undefined;
+  const control =
+    label ?? (target instanceof Element ? target.closest(FOCUSABLE) : null);
+  if (!waitingToDraw || !control) return undefined;
+  const place = [...main.querySelectorAll(FOCUSABLE)].indexOf(control);
+  if (place < 0) return undefined;
+  release();
+  const next = main.querySelectorAll<HTMLElement>(FOCUSABLE)[place];
+  const same =
+    next?.tagName === control.tagName &&
+    next.ariaLabel === control.ariaLabel &&
+    next.textContent === control.textContent;
+  return same ? next : undefined;
+}
+
+document.addEventListener(
+  "pointerdown",
+  () => {
+    pressed = true;
+  },
+  true,
+);
+document.addEventListener("keydown", release, true);
+window.addEventListener("blur", release);
+document.addEventListener("pointercancel", release, true);
+document.addEventListener(
+  "pointerup",
+  (event) => {
+    // The list of options is still open. It ends with a change, a key or another press.
+    if (event.target instanceof HTMLSelectElement) return;
+    setTimeout(release);
+  },
+  true,
+);
+document.addEventListener(
+  "click",
+  (event) => {
+    if (event.target instanceof HTMLSelectElement) return;
+    const next = replaced(event.target);
+    if (!next) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (next instanceof HTMLInputElement && next.type === "text") next.focus();
+    else next.click();
+  },
+  true,
+);
+document.addEventListener(
+  "change",
+  (event) => {
+    const old = event.target;
+    if (!(old instanceof HTMLSelectElement)) return;
+    const next = replaced(old);
+    if (next instanceof HTMLSelectElement) {
+      event.stopImmediatePropagation();
+      next.value = old.value;
+      next.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    setTimeout(release);
+  },
+  true,
+);
+
+/** Draws everything again and puts the focus, and text being typed, back where it was. */
+function draw(): void {
+  waitingToDraw = false;
   const id = currentId();
   const all = Object.values(workflows).sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -1010,17 +1103,25 @@ function render(): void {
   if (active instanceof HTMLInputElement && next instanceof HTMLInputElement) {
     if (
       active.type === next.type &&
-      !/^(checkbox|radio|file)$/.test(active.type)
-    )
+      !/^(checkbox|radio|file)$/.test(active.type) &&
+      active.value !== next.value
+    ) {
       next.value = active.value;
+      // The browser reports only text typed into this very field.
+      next.addEventListener("blur", () => {
+        if (next.isConnected) next.dispatchEvent(new Event("change"));
+      });
+    }
   }
   next.focus({ preventScroll: true });
 }
 
 async function read(): Promise<void> {
+  const before = edits;
   const local: LocalData = await chrome.storage.local.get();
   const session: SessionData = await chrome.storage.session.get();
-  workflows = local.workflows ?? {};
+  // What was read may be older than an edit that is still being saved.
+  if (unsaved === 0 && edits === before) workflows = local.workflows ?? {};
   runs = local.runs ?? [];
   live = session.live;
   render();

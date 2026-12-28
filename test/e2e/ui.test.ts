@@ -111,6 +111,36 @@ describe("the editor", () => {
     );
   });
 
+  test("typed text survives a redraw, and a slow click still counts", async () => {
+    const flow = workflow([open("/form"), { type: "wait", ms: 1 }]);
+    await show(flow);
+    const name = ui.getByLabel("Workflow name");
+    await name.fill("");
+    await name.pressSequentially("Typed");
+    await ui.evaluate(() => chrome.storage.session.set({ redraw: 1 }));
+    await sleep(300);
+    assert.equal(await name.inputValue(), "Typed");
+    // A hand holds the button long enough for the field to be saved and drawn in between.
+    await ui.getByLabel("Delete step 2").click({ delay: 400 });
+    await until("both changes", async () => {
+      const now = await stored(flow);
+      return now?.name === "Typed" && now.steps.length === 1;
+    });
+    await ui.getByLabel("Delete step 2").waitFor({ state: "detached" });
+
+    await ui.getByLabel("Add step").selectOption("type");
+    await ui.getByLabel("Selector 1", { exact: true }).fill("#a");
+    await button("Add selector").click({ delay: 400 });
+    await until("the typed and the new selector", async () => {
+      const step = (await stored(flow))?.steps[1];
+      return (
+        step?.type === "type" &&
+        step.target.selectors.length === 2 &&
+        step.target.selectors[0]?.value === "#a"
+      );
+    });
+  });
+
   test("a refused change is explained and taken back", async () => {
     const flow = workflow([open("/form")]);
     await show(flow);
