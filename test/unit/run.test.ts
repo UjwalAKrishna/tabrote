@@ -1,49 +1,58 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Step } from "../../src/core/model.ts";
-import {
-  diagnose,
-  type Run,
-  type StepResult,
-  toRecords,
-  toTable,
-} from "../../src/core/run.ts";
+import { diagnose, Records, type Run, toTable } from "../../src/core/run.ts";
 
-const extract = (id: string, column: string, all = false): Step => ({
-  id,
+type Extract1 = Extract<Step, { type: "extract" }>;
+const extract = (column: string, all = false): Extract1 => ({
+  id: column,
   type: "extract",
   target: { selectors: [{ kind: "css", value: "p" }] },
   column,
   from: "text",
   ...(all ? { all } : {}),
 });
-const ok = (stepId: string, ...values: string[]): StepResult => ({
-  stepId,
-  status: "ok",
-  ms: 1,
-  values,
-});
 
 test("lists are joined by position, single values repeat, a retry replaces", () => {
-  const steps = [
-    extract("1", "shop"),
-    extract("2", "name", true),
-    extract("3", "price", true),
-  ];
-  assert.deepEqual(
-    toRecords(steps, [
-      ok("1", "old"),
-      ok("1", "S"),
-      ok("2", "a", "b"),
-      ok("3", "9"),
-    ]),
-    [
-      { shop: "S", name: "a", price: "9" },
-      { shop: "S", name: "b", price: "" },
-    ],
-  );
-  assert.deepEqual(toRecords(steps, [ok("1", "S")]), [{ shop: "S" }]);
-  assert.deepEqual(toRecords(steps, []), []);
+  const records = new Records();
+  assert.deepEqual(records.all(), []);
+  records.add(extract("shop"), ["old"]);
+  records.add(extract("shop"), ["S"]);
+  assert.deepEqual(records.all(), [{ shop: "S" }]);
+  records.add(extract("name", true), ["a", "b"]);
+  records.add(extract("price", true), ["9"]);
+  assert.deepEqual(records.all(), [
+    { shop: "S", name: "a", price: "9" },
+    { shop: "S", name: "b", price: "" },
+  ]);
+});
+
+test("every pass of a loop adds its own records, also in nested loops", () => {
+  const records = new Records();
+  records.add(extract("shop"), ["S"]);
+  for (const page of ["1", "2"]) {
+    records.enterPass();
+    records.add(extract("page"), [page]);
+    for (const name of ["a", "b"]) {
+      records.enterPass();
+      records.add(extract("name"), [name + page]);
+      records.leavePass();
+    }
+    records.leavePass();
+  }
+  records.enterPass();
+  // A pass that reads nothing adds nothing.
+  records.leavePass();
+  records.enterPass();
+  records.add(extract("name"), ["open"]);
+  records.add(extract("end"), ["x"]);
+  assert.deepEqual(records.all(), [
+    { shop: "S", page: "1", name: "a1" },
+    { shop: "S", page: "1", name: "b1" },
+    { shop: "S", page: "2", name: "a2" },
+    { shop: "S", page: "2", name: "b2" },
+    { shop: "S", name: "open", end: "x" },
+  ]);
 });
 
 test("a CSV run keeps failed rows and renames clashing columns", () => {

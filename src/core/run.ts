@@ -19,11 +19,23 @@ export type Obstacle =
   | { kind: "wrong"; element: string; needs: string }
   | { kind: "option"; wanted: string; available: string[] }
   | { kind: "unchanged" }
-  | { kind: "present" };
+  | { kind: "present" }
+  /** The list of a loop is not the one it started with. */
+  | { kind: "changed"; before: number; now: number };
+
+/** The element of a loop pass, for finding it again in the page. */
+export interface Item {
+  /** Id of the loop step. */
+  loop: string;
+  selectors: Selector[];
+  index: number;
+  /** Elements the loop found when it started. */
+  count: number;
+}
 
 /** One attempt at a step, reported by the code in the page. */
 export type Attempt =
-  | { ok: true; used: number; values?: string[] }
+  | { ok: true; used: number; values?: string[]; count?: number }
   | { ok: false; found: Found[]; obstacle: Obstacle };
 
 export interface Diagnosis {
@@ -42,6 +54,20 @@ export interface StepResult {
   used?: number;
   values?: string[];
   diagnosis?: Diagnosis;
+  /** Passes a loop makes. */
+  passes?: number;
+  /** Elements a loop found. It may use fewer. */
+  found?: number;
+  /** How often a step inside a loop has run, and how many of its failures were passed over. */
+  runs?: number;
+  ignored?: number;
+}
+
+/** Where a run is in a loop. Passes count from 1. */
+export interface PassState {
+  stepId: string;
+  pass: number;
+  total: number;
 }
 
 export interface RowResult {
@@ -81,6 +107,8 @@ export interface Live {
   row: number;
   rowCount: number;
   failedRows: number;
+  /** The loops being run, outermost first. */
+  passes: PassState[];
   steps: StepResult[];
 }
 
@@ -120,6 +148,8 @@ function summarize(found: Found[], obstacle: Obstacle): string {
       return "The box was clicked but did not change.";
     case "present":
       return "The element is still visible.";
+    case "changed":
+      return `The loop started with ${plural(obstacle.before, "element")} and the page has ${obstacle.now} now, so the element of this pass cannot be told apart.`;
     case "none":
   }
   if (found.every((f) => f.error)) return "No selector is valid.";
@@ -147,33 +177,56 @@ export function diagnose(
   };
 }
 
-/**
- * Combines extracted columns into records. Lists are matched up by position; a single value is
- * repeated on every record.
- */
-export function toRecords(
-  steps: Step[],
-  results: StepResult[],
-): Record<string, string>[] {
-  const single: Record<string, string> = {};
-  const lists: Record<string, string[]> = {};
-  for (const step of steps) {
-    if (step.type !== "extract") continue;
-    const values = results.findLast(
-      (r) => r.stepId === step.id && r.status === "ok",
-    )?.values;
-    if (!values) continue;
-    if (step.all) lists[step.column] = values;
-    else single[step.column] = values[0] ?? "";
-  }
+interface Scope {
+  single: Record<string, string>;
+  lists: Record<string, string[]>;
+  /** Records of the loop passes inside this scope. */
+  rows: Record<string, string>[];
+}
+
+const newScope = (): Scope => ({ single: {}, lists: {}, rows: [] });
+
+function recordsOf({ single, lists, rows }: Scope): Record<string, string>[] {
   const length = Math.max(0, ...Object.values(lists).map((v) => v.length));
-  if (length === 0) return Object.keys(single).length > 0 ? [single] : [];
-  return Array.from({ length }, (_, i) => ({
-    ...single,
-    ...Object.fromEntries(
+  const joined = Array.from({ length }, (_, i) =>
+    Object.fromEntries(
       Object.entries(lists).map(([name, values]) => [name, values[i] ?? ""]),
     ),
-  }));
+  );
+  const all = [...joined, ...rows].map((row) => ({ ...single, ...row }));
+  return all.length === 0 && Object.keys(single).length > 0 ? [single] : all;
+}
+
+/**
+ * Combines extracted columns into records. Lists are matched up by position, every pass of a loop
+ * adds records of its own, and a single value is repeated on all records of its loop or run.
+ */
+export class Records {
+  private readonly scopes: Scope[] = [newScope()];
+
+  add(step: Extract<Step, { type: "extract" }>, values: string[]): void {
+    const scope = this.scopes.at(-1) as Scope;
+    if (step.all) scope.lists[step.column] = values;
+    else scope.single[step.column] = values[0] ?? "";
+  }
+
+  enterPass(): void {
+    this.scopes.push(newScope());
+  }
+
+  leavePass(): void {
+    const scope = this.scopes.pop() as Scope;
+    const outer = this.scopes.at(-1) as Scope;
+    for (const row of recordsOf(scope)) outer.rows.push(row);
+  }
+
+  /** Everything so far, with passes that have not ended. */
+  all(): Record<string, string>[] {
+    let inner: Record<string, string>[] = [];
+    for (const scope of this.scopes.toReversed())
+      inner = recordsOf({ ...scope, rows: scope.rows.concat(inner) });
+    return inner;
+  }
 }
 
 export function outputColumns(steps: Step[]): string[] {
