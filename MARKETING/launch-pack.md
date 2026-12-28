@@ -22,9 +22,9 @@ First comment:
 >
 > Workflows are JSON files. You can also export a Playwright script that keeps the fallback selectors.
 >
-> What it does not do: it sends synthetic events, so some sites ignore it. No loops, conditions or custom JavaScript, no CAPTCHA handling, and it does not hide from bot detection. It needs access to all sites because a task can start anywhere; its code runs only in tabs you record or replay.
+> What it does not do: it sends synthetic events, so some sites ignore it. No conditions or custom JavaScript, no CAPTCHA handling, and it does not hide from bot detection. It needs access to all sites because a task can start anywhere; its code runs only in tabs you record or replay.
 >
-> It imports Automa files, one straight path of blocks. I wrote that from published workflow files, and most of those did not convert completely, mainly because of loops. The import lists everything it left out.
+> It imports Automa files, one straight path of blocks with simple loops. I wrote that from published workflow files, and most of those did not convert completely, mainly because of custom JavaScript. The import lists everything it left out.
 >
 > [Your own reason for building it.]
 
@@ -36,7 +36,7 @@ Title: I made a local task recorder that tells you why a step failed
 
 > Record a task once, put {{name}} in a field, and run it for each row of a CSV. Results come back as CSV, with the reason next to each failed row. No account, nothing leaves the browser except what your own steps send to the site.
 >
-> Limits: no loops or conditions, and sites that ignore scripted clicks will not work.
+> Limits: no conditions or custom JavaScript, and sites that ignore scripted clicks will not work.
 >
 > [link]
 
