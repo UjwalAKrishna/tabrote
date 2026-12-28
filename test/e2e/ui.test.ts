@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, describe, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import type { Page } from "playwright";
 import { fromAutoma } from "../../src/core/automa.ts";
 import { toFile, type Workflow } from "../../src/core/model.ts";
@@ -104,6 +105,61 @@ describe("the editor", () => {
       "the deletion",
       async () => (await stored(flow))?.steps.length === 1,
     );
+  });
+
+  test("sets which tab is meant and how far to scroll", async () => {
+    const flow = workflow([{ ...open("/form"), id: "first" }]);
+    await show(flow);
+    const saved = async (at: number, expected: object) => {
+      let step: object | undefined;
+      await until(
+        `step ${at + 1} to be ${JSON.stringify(expected)}`,
+        async () => {
+          const { id: _, ...rest } = (await stored(flow))?.steps[at] ?? {
+            id: "",
+          };
+          step = rest;
+          return isDeepStrictEqual(rest, expected);
+        },
+      ).catch(() => assert.deepEqual(step, expected));
+    };
+    const list = (name: string) =>
+      ui.getByRole("combobox", { name, exact: true }).last();
+    const fill = async (label: string, text: string) => {
+      await ui.getByLabel(label, { exact: true }).last().fill(text);
+      await ui.keyboard.press("Tab");
+    };
+    await ui.locator(".summary").click();
+    await ui.getByLabel("In a new tab").check();
+    await saved(0, { type: "open", url: `${SITE}/form`, newTab: true });
+
+    await ui.getByLabel("Add step").selectOption("tab");
+    await saved(1, { type: "tab", index: 1 });
+    await list("Tab").selectOption("title");
+    await fill("Title", "Order *");
+    await saved(1, { type: "tab", title: "Order *" });
+
+    await ui.getByLabel("Add step").selectOption("close");
+    await saved(2, { type: "close" });
+    await list("Tab").selectOption("url");
+    await fill("Address", "https://a.test/*");
+    await saved(2, { type: "close", url: "https://a.test/*" });
+    await list("Tab").selectOption("current");
+    await saved(2, { type: "close" });
+
+    await ui.getByLabel("Add step").selectOption("scroll");
+    await saved(3, { type: "scroll" });
+    await list("Scroll").selectOption("by");
+    await fill("Pixels down", "-250");
+    await saved(3, { type: "scroll", by: { x: 0, y: -250 } });
+    await list("Scroll").selectOption("to");
+    await ui.getByLabel("Inside one element, not the page").check();
+    await fill("Selector 1", "#box");
+    await saved(3, {
+      type: "scroll",
+      target: css("#box"),
+      to: { x: 0, y: 0 },
+    });
   });
 
   test("typed text survives a redraw, and a slow click still counts", async () => {
