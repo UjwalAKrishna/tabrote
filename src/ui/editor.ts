@@ -6,10 +6,18 @@ import {
 } from "../core/automa.ts";
 import { parseCsv, type Table, toCsv } from "../core/csv.ts";
 import {
+  describePasses,
   describeSelector,
   describeStep,
   STEP_NAMES,
 } from "../core/describe.ts";
+import {
+  loopsAround,
+  moveStep,
+  nextAfter,
+  removeStep,
+  replaceStep,
+} from "../core/loops.ts";
 import type {
   Command,
   LocalData,
@@ -23,7 +31,6 @@ import {
   newId,
   type Schedule,
   type Step,
-  type StepType,
   sitesOf,
   toFile,
   type Workflow,
@@ -41,6 +48,7 @@ import { DAYS, describeSchedule, nextRun } from "../core/schedule.ts";
 import { missingInputs, neededInputs, type Values } from "../core/template.ts";
 import { ask, button, byId, download, h, slug } from "./dom.ts";
 import {
+  CHOICES,
   choice,
   convertStep,
   field,
@@ -59,6 +67,7 @@ const VIEWS: Record<View, string> = {
 };
 /** Rows of a result shown on the page. The file has all of them. */
 const PREVIEW = 20;
+const CSV_FILES = ".csv,.tsv,.txt,text/csv";
 
 let workflows: Record<string, Workflow> = {};
 let runs: Run[] = [];
@@ -368,8 +377,17 @@ function resultNote(
   step: Step,
   result: StepResult,
 ): HTMLElement | false {
-  if (result.diagnosis) return diagnosisBox(result.diagnosis);
+  if (result.diagnosis)
+    return h(
+      "div",
+      {},
+      diagnosisBox(result.diagnosis),
+      result.ignored
+        ? h("p", { class: "values", text: loopNote(step, result) })
+        : undefined,
+    );
   const target = "target" in step ? step.target : undefined;
+  const loops = loopNote(step, result);
   if (result.used && target) {
     const { used } = result;
     const worked = target.selectors[used];
@@ -382,6 +400,7 @@ function resultNote(
         {},
         "Needed a fallback: ",
         h("code", { text: describeSelector(worked) }),
+        loops && `. ${loops}`,
       ),
       button(
         "Use it first",
@@ -414,7 +433,20 @@ function resultNote(
           ? (result.values[0] ?? "")
           : `${result.values.length} values: ${result.values.slice(0, 5).join(", ")}${result.values.length > 5 ? ", ..." : ""}`,
     });
-  return false;
+  return loops ? h("p", { class: "values", text: loops }) : false;
+}
+
+/** What to say about a loop, or about failures passed over inside one. */
+function loopNote(step: Step, result: StepResult): string {
+  const { passes, found, runs, ignored } = result;
+  if (step.type === "loop" && passes !== undefined) {
+    const at = live?.passes.find((p) => p.stepId === step.id);
+    const limited = found !== undefined && found > passes;
+    return `${at ? describePasses([at]) : `${passes} ${passes === 1 ? "pass" : "passes"}`}${limited ? `, ${found} elements found` : ""}`;
+  }
+  return ignored && runs
+    ? `Failed in ${ignored} of ${runs} passes, and the run went on.`
+    : "";
 }
 
 function stepItem(
@@ -428,15 +460,42 @@ function stepItem(
   const isOpen = opened.has(step.id);
   const status =
     waiting && result?.status !== "failed" ? "paused" : result?.status;
+  const around = loopsAround(workflow.steps, i);
   const move = (by: number) =>
-    editSteps(workflow.id, (steps) => {
-      const next = [...steps];
-      next.splice(i + by, 0, ...next.splice(i, 1));
-      return next;
+    editSteps(workflow.id, (steps) => moveStep(steps, i, by) ?? steps);
+  const mover = (label: string, by: number) =>
+    button(label, () => move(by), {
+      class: "small",
+      disabled: moveStep(workflow.steps, i, by) === undefined,
+      "aria-label": `Move step ${i + 1} ${label.toLowerCase()}`,
     });
+  const indent = `in-${Math.min(around.length, 4)}`;
+  if (step.type === "end") {
+    const start = workflow.steps.findIndex(
+      (_, at) => nextAfter(workflow.steps, at) === i + 1,
+    );
+    return h(
+      "li",
+      { class: `step end ${indent}`, "data-step": step.id },
+      h(
+        "div",
+        { class: "head" },
+        h(
+          "span",
+          { class: "summary" },
+          h("span", { class: "number", text: String(i + 1) }),
+          h("b", { text: STEP_NAMES.end }),
+          h("span", { class: "what", text: `from step ${start + 1}` }),
+        ),
+        addStep(workflow, i, `Add step to the loop of step ${start + 1}`),
+        mover("Up", -1),
+        mover("Down", 1),
+      ),
+    );
+  }
   return h(
     "li",
-    { class: `step ${status ?? ""}`, "data-step": step.id },
+    { class: `step ${indent} ${status ?? ""}`, "data-step": step.id },
     h(
       "div",
       { class: "head" },
@@ -472,19 +531,11 @@ function stepItem(
         step.note ? h("em", { text: step.note }) : undefined,
       ),
       status !== undefined && h("span", { class: "status", text: status }),
-      button("Up", () => move(-1), {
-        class: "small",
-        disabled: i === 0,
-        "aria-label": `Move step ${i + 1} up`,
-      }),
-      button("Down", () => move(1), {
-        class: "small",
-        disabled: i === workflow.steps.length - 1,
-        "aria-label": `Move step ${i + 1} down`,
-      }),
+      mover("Up", -1),
+      mover("Down", 1),
       button(
         "Delete",
-        () => editSteps(workflow.id, (steps) => steps.toSpliced(i, 1)),
+        () => editSteps(workflow.id, (steps) => removeStep(steps, i)),
         {
           class: "small",
           "aria-label": `Delete step ${i + 1}`,
@@ -493,11 +544,45 @@ function stepItem(
     ),
     result !== undefined && resultNote(workflow, step, result),
     isOpen &&
-      stepForm(step, (next) =>
-        editSteps(workflow.id, (steps) =>
-          steps.map((s) => (s.id === step.id ? next : s)),
-        ),
+      stepForm(
+        step,
+        (next) =>
+          editSteps(workflow.id, (steps) => replaceStep(steps, next, newId())),
+        {
+          loops: around.flatMap((at): [string, string][] => {
+            const loop = workflow.steps[at];
+            return loop?.type === "loop" && loop.over === "elements"
+              ? [[loop.id, `the element of the loop in step ${at + 1}`]]
+              : [];
+          }),
+          pickCsv: (use) =>
+            pickFile(CSV_FILES, async (file) =>
+              use(parseCsv(await file.text())),
+            ),
+        },
       ),
+  );
+}
+
+/** A list of step types. The chosen one is added at a position. */
+function addStep(
+  workflow: Workflow,
+  at: number,
+  label: string,
+): HTMLSelectElement {
+  const types = Object.entries(CHOICES) as [keyof typeof CHOICES, string][];
+  return choice<keyof typeof CHOICES | "">(
+    "",
+    [["", "Add step..."], ...types],
+    (type) => {
+      if (type === "") return;
+      const step = convertStep(type, { id: newId() });
+      opened.add(step.id);
+      const added: Step[] =
+        type === "loop" ? [step, { id: newId(), type: "end" }] : [step];
+      editSteps(workflow.id, (steps) => steps.toSpliced(at, 0, ...added));
+    },
+    { "aria-label": label },
   );
 }
 
@@ -511,16 +596,18 @@ function debugBar(current: Live, workflow: Workflow): HTMLElement {
       ? `Row ${current.row + 1} of ${current.rowCount}, `
       : "";
   const paused = current.phase === "paused";
+  const passes = describePasses(current.passes);
+  const where = passes && `, ${passes}`;
   return h(
     "section",
     { class: "debug", "aria-label": "Run in progress" },
     h("p", {
       role: "status",
       text: !paused
-        ? `${rows}step ${position} of ${workflow.steps.length}${current.failedRows > 0 ? `, ${current.failedRows} rows failed` : ""}`
+        ? `${rows}step ${position} of ${workflow.steps.length}${where}${current.failedRows > 0 ? `, ${current.failedRows} rows failed` : ""}`
         : failed
-          ? `Step ${position} failed. Change it and retry, or skip it.`
-          : `Paused before step ${position}.`,
+          ? `Step ${position} failed${where}. Change it and retry, or skip it.`
+          : `Paused before step ${position}${where}.`,
     }),
     ...(paused
       ? [
@@ -553,18 +640,6 @@ function stepsView(workflow: Workflow): HTMLElement[] {
     : last && last.trigger !== "csv"
       ? (last.rows.at(-1)?.steps ?? [])
       : [];
-  const types = Object.entries(STEP_NAMES) as [StepType, string][];
-  const add = choice<StepType | "">(
-    "",
-    [["", "Add step..."], ...types],
-    (type) => {
-      if (type === "") return;
-      const step = convertStep(type, { id: newId() });
-      opened.add(step.id);
-      editSteps(workflow.id, (steps) => [...steps, step]);
-    },
-    { "aria-label": "Add step", id: "add-step" },
-  );
   return [
     workflow.steps.length === 0
       ? h("p", {
@@ -576,7 +651,7 @@ function stepsView(workflow: Workflow): HTMLElement[] {
           { class: "steps" },
           ...workflow.steps.map((s, i) => stepItem(workflow, s, i, results)),
         ),
-    add,
+    addStep(workflow, workflow.steps.length, "Add step"),
   ];
 }
 
@@ -910,7 +985,7 @@ function workflowView(workflow: Workflow): HTMLElement[] {
         button(
           "Run over CSV",
           () =>
-            pickFile(".csv,.tsv,.txt,text/csv", async (file) =>
+            pickFile(CSV_FILES, async (file) =>
               runCsv(workflow, parseCsv(await file.text()), file.name),
             ),
           { disabled: busy || empty },

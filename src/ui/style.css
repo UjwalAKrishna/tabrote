@@ -274,6 +274,21 @@ main > header {
   border-radius: 9px;
   padding: 7px 10px;
 }
+.in-1 {
+  margin-left: 26px;
+}
+.in-2 {
+  margin-left: 52px;
+}
+.in-3 {
+  margin-left: 78px;
+}
+.in-4 {
+  margin-left: 104px;
+}
+.end {
+  border-style: dashed;
+}
 .head {
   display: flex;
   align-items: center;
@@ -409,6 +424,7 @@ legend {
 .field input:not([type="number"], [type="time"]) {
   width: 100%;
 }
+.field button,
 .field select,
 .field [type="number"],
 .field [type="time"] {
