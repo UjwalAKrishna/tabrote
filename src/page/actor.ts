@@ -3,9 +3,10 @@
  * these functions per attempt and decides whether to try again.
  */
 import type { Selector, Step, Target } from "../core/model.ts";
-import type { Attempt, Found, Obstacle } from "../core/run.ts";
+import type { Attempt, Found, Item, Obstacle } from "../core/run.ts";
 import { describeElement } from "./describe.ts";
 import { findAll, isVisible, nameElement, squeeze } from "./find.ts";
+import { keepItems, resolveItems } from "./items.ts";
 
 type Miss = Extract<Attempt, { ok: false }>;
 
@@ -19,9 +20,12 @@ function miss(found: Found[], obstacle: Obstacle = { kind: "none" }): Miss {
   return { ok: false, found, obstacle };
 }
 
-function count(selector: Selector): { found: Found; elements: Element[] } {
+function count(
+  selector: Selector,
+  root?: Element,
+): { found: Found; elements: Element[] } {
   try {
-    const elements = findAll(selector);
+    const elements = findAll(selector, root);
     return {
       elements,
       found: {
@@ -36,8 +40,8 @@ function count(selector: Selector): { found: Found; elements: Element[] } {
 }
 
 /** The one element a target means. With `visible`, hidden matches are passed over. */
-function locate(target: Target, visible: boolean): Hit | Miss {
-  const looked = target.selectors.map(count);
+function locate(target: Target, visible: boolean, root?: Element): Hit | Miss {
+  const looked = target.selectors.map((s) => count(s, root));
   const found = looked.map((l) => l.found);
   for (const [used, { elements }] of looked.entries()) {
     const usable = visible ? elements.filter(isVisible) : elements;
@@ -251,8 +255,14 @@ function read(
   ).trim();
 }
 
+interface Order {
+  step: Step;
+  /** The loop elements to look inside, outermost first. */
+  within?: Item[];
+}
+
 /** One attempt at a step. Nothing is changed in the page unless the element is ready for it. */
-export function attempt(step: Step): Attempt {
+export function attempt({ step, within = [] }: Order): Attempt {
   if (step.type === "scroll" && !step.target) {
     window.scrollTo({
       top: document.documentElement.scrollHeight,
@@ -267,8 +277,23 @@ export function attempt(step: Step): Attempt {
   if (!("target" in step) || !step.target)
     throw new Error(`Not a page step: ${step.type}`);
 
+  const root = resolveItems(within);
+  if (root && "kind" in root)
+    // An element that is gone is what the step waits for.
+    return step.type === "waitFor" && step.state === "hidden"
+      ? { ok: true, used: 0 }
+      : miss([], root);
+
+  if (step.type === "loop") {
+    const looked = step.target.selectors.map((s) => count(s, root));
+    const used = looked.findIndex((l) => l.elements.length > 0);
+    const elements = looked[used]?.elements ?? [];
+    if (used < 0) return miss(looked.map((l) => l.found));
+    keepItems(step.id, elements);
+    return { ok: true, used, count: elements.length };
+  }
   if (step.type === "waitFor") {
-    const looked = step.target.selectors.map(count);
+    const looked = step.target.selectors.map((s) => count(s, root));
     const found = looked.map((l) => l.found);
     const used = found.findIndex((f) => f.visible > 0);
     if (step.state === "visible")
@@ -281,7 +306,7 @@ export function attempt(step: Step): Attempt {
     return used < 0 ? { ok: true, used: 0 } : miss(found, { kind: "present" });
   }
   if (step.type === "extract" && step.all) {
-    const looked = step.target.selectors.map(count);
+    const looked = step.target.selectors.map((s) => count(s, root));
     const used = looked.findIndex((l) => l.elements.length > 0);
     return used < 0
       ? miss(looked.map((l) => l.found))
@@ -292,7 +317,11 @@ export function attempt(step: Step): Attempt {
         };
   }
 
-  const hit = locate(step.target, !/^(extract|scroll|check)$/.test(step.type));
+  const hit = locate(
+    step.target,
+    !/^(extract|scroll|check)$/.test(step.type),
+    root,
+  );
   if ("ok" in hit) return hit;
   const { used, found } = hit;
   const element = hit.elements[0] as Element;
@@ -387,11 +416,17 @@ export function describeFrame(index: number): Selector[] | undefined {
 let outline: HTMLElement | undefined;
 
 /** Draws a frame around the element a step is about, or removes it. */
-export function highlight(target: Target | undefined): void {
+export function highlight(
+  place: { target: Target; within?: Item[] } | undefined,
+): void {
   outline?.remove();
   outline = undefined;
-  if (!target) return;
-  const element = target.selectors.flatMap((s) => count(s).elements)[0];
+  if (!place) return;
+  const root = resolveItems(place.within ?? []);
+  if (root && "kind" in root) return;
+  const element = place.target.selectors.flatMap(
+    (s) => count(s, root).elements,
+  )[0];
   if (!element) return;
   element.scrollIntoView({ block: "center", behavior: "instant" });
   const box = element.getBoundingClientRect();
