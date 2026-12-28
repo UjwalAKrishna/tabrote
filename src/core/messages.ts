@@ -52,6 +52,8 @@ export type Reply<T = unknown> =
 export interface LocalData {
   workflows?: Record<string, Workflow>;
   runs?: import("./run.ts").Run[];
+  /** When each schedule is due next. Browsers may forget alarms when they close. */
+  due?: Record<string, number>;
 }
 export interface SessionData {
   recording?: { steps: Step[]; notices: string[] };

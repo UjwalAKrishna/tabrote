@@ -17,8 +17,10 @@ import {
 } from "./recordings.ts";
 import { Runner, type Trigger } from "./runner.ts";
 import {
+  getDue,
   getWorkflow,
   getWorkflows,
+  setDue,
   setSession,
   updateRuns,
   updateWorkflows,
@@ -58,13 +60,17 @@ function runScheduled(workflowId: string): void {
   );
 }
 
+function runWhenFree(workflowId: string): void {
+  if (!runner) runScheduled(workflowId);
+  else if (!waiting.includes(workflowId)) waiting.push(workflowId);
+}
+
 async function setAlarm(id: string): Promise<void> {
   const { schedule } = (await getWorkflows())[id] ?? {};
   await chrome.alarms.clear(ALARM + id);
-  if (schedule)
-    await chrome.alarms.create(ALARM + id, {
-      when: nextRun(schedule, new Date()),
-    });
+  const when = schedule && nextRun(schedule, new Date());
+  await setDue(id, when);
+  if (when) await chrome.alarms.create(ALARM + id, { when });
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -73,9 +79,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   void (async () => {
     await recovered;
     await setAlarm(id);
-    if (!(await getWorkflows())[id]) return;
-    if (!runner) runScheduled(id);
-    else if (!waiting.includes(id)) waiting.push(id);
+    if ((await getWorkflows())[id]?.schedule) runWhenFree(id);
   })();
 });
 
@@ -94,9 +98,16 @@ async function recover(): Promise<void> {
           : run,
     ),
   );
-  for (const workflow of Object.values(await getWorkflows()))
-    if (workflow.schedule && !(await chrome.alarms.get(ALARM + workflow.id)))
-      await setAlarm(workflow.id);
+  for (const { id, schedule } of Object.values(await getWorkflows())) {
+    if (!schedule || (await chrome.alarms.get(ALARM + id))) continue;
+    const due = await getDue(id);
+    if (due === undefined) await setAlarm(id);
+    // A time that passed while the browser was closed is made up for now.
+    else
+      await chrome.alarms.create(ALARM + id, {
+        when: Math.max(due, Date.now()),
+      });
+  }
 }
 const recovered = recover().catch((error) => console.error("Start:", error));
 

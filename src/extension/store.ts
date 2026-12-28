@@ -38,6 +38,16 @@ export const updateRuns = (change: (runs: Run[]) => Run[]): Promise<void> =>
     await chrome.storage.local.set({ runs } satisfies LocalData);
   });
 
+export const getDue = async (id: string): Promise<number | undefined> =>
+  (await local()).due?.[id];
+
+export const setDue = (id: string, at: number | undefined): Promise<void> =>
+  inOrder(async () => {
+    const { [id]: _, ...due } = (await local()).due ?? {};
+    if (at !== undefined) due[id] = at;
+    await chrome.storage.local.set({ due } satisfies LocalData);
+  });
+
 /** Adds or replaces a run. The newest come first and old ones are dropped. */
 export const saveRun = (run: Run): Promise<void> =>
   updateRuns((runs) =>

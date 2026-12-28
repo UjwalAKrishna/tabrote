@@ -34,10 +34,12 @@ test("closing the browser ends a run, and a time missed while it was closed is m
     "the wait",
     async () => (await ext.session()).live?.stepId === "s1",
   );
-  await ext.editor.evaluate(
-    (name) => chrome.alarms.create(name, { when: Date.now() + 4000 }),
-    `schedule:${missed.id}`,
-  );
+  // Due in four seconds in place of 30 minutes. The browser is closed for six.
+  await ext.editor.evaluate(async (id) => {
+    const when = Date.now() + 4000;
+    await chrome.storage.local.set({ due: { [id]: when } });
+    await chrome.alarms.create(`schedule:${id}`, { when });
+  }, missed.id);
   ext = await ext.restart(6000);
 
   const [made] = await until("the missed run", async () => {
