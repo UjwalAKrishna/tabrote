@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a problem with tabrote
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill in the sections below. For security issues, see SECURITY.md instead of opening an issue.
+  - type: input
+    id: version
+    attributes:
+      label: tabrote version
+      description: Shown on the browser's extensions page
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 140
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow
+      description: Export the workflow and paste the smallest one that shows the problem. Remove private addresses and values first.
+      render: json
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: What the failed step says
+      description: The red box under the step, with the result of each selector.

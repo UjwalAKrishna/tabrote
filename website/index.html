@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tabrote: record a browser task, see why a step failed</title>
+<meta name="description" content="Browser extension that records a task, replays it, runs it over a CSV and explains why a step failed. No server and no account.">
+<link rel="canonical" href="https://tabrote.pages.dev/">
+<meta name="theme-color" content="#0a100d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f7f5" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<meta property="og:type" content="website">
+<meta property="og:title" content="tabrote: record a browser task, see why a step failed">
+<meta property="og:description" content="Records, replays, runs over a CSV and exports to Playwright. No server, no account.">
+<meta property="og:url" content="https://tabrote.pages.dev/">
+<meta property="og:image" content="https://tabrote.pages.dev/og-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The tabrote editor: step 4 failed because another element covers the button">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="tabrote: record a browser task, see why a step failed">
+<meta name="twitter:description" content="Records, replays, runs over a CSV and exports to Playwright. No server, no account.">
+<meta name="twitter:image" content="https://tabrote.pages.dev/og-preview.png">
+<link rel="icon" href="favicon.svg?v=1" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css?v=1">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tabrote",
+  "description": "Browser extension that records a task, replays it, runs it over a CSV and explains why a step failed.",
+  "url": "https://tabrote.pages.dev/",
+  "applicationCategory": "BrowserApplication",
+  "operatingSystem": "Chrome 125+, Edge 125+",
+  "softwareVersion": "1.0.0",
+  "license": "https://opensource.org/license/mit",
+  "codeRepository": "https://github.com/UjwalAKrishna/tabrote",
+  "author": { "@type": "Person", "name": "Ujwal A Krishna" },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<script type="module" src="app.js?v=1"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<div class="backdrop" aria-hidden="true"><i class="glow one"></i><i class="glow two"></i><i class="lines"></i></div>
+
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="logo.svg?v=1" alt="" width="30" height="30">tabrote</a>
+    <nav aria-label="Primary">
+      <a class="wide-only" href="#features">Features</a>
+      <a class="wide-only" href="#automa">From Automa</a>
+      <a class="wide-only" href="#limits">Limits</a>
+      <a class="nav-cta" href="#install">Install</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="intro">
+      <h1 id="hero-title">Record the task. <span class="grad">Know why it broke.</span></h1>
+      <p class="lede">tabrote is a browser extension that records what you do in a tab, replays it, and runs it once per row of a CSV. When a step fails, it says what every selector found and what was in the way.</p>
+      <p class="actions">
+        <a class="button primary magnetic" href="#install">Install in Chrome or Edge</a>
+        <a class="button magnetic" href="https://github.com/UjwalAKrishna/tabrote">Source on GitHub</a>
+      </p>
+    </div>
+
+    <figure class="probe" id="probe" data-state="same" aria-label="Animated example of a recorded click in a page that has changed">
+      <div class="board tilt">
+        <div class="site">
+          <p class="site-bar"><span></span><span></span><span></span>orders.example</p>
+          <div class="site-body">
+            <i class="skeleton w60"></i><i class="skeleton"></i><i class="skeleton w80"></i>
+            <div class="site-buttons"><b class="fake one">Send order<small class="id-old">#send</small><small class="id-new">#btn-2</small></b><b class="fake two">Send order</b></div>
+            <div class="cookies">We use cookies<small>div#cookies</small></div>
+          </div>
+        </div>
+        <div class="step">
+          <p class="step-head"><span>4</span> <b>Click</b> &ldquo;Send order&rdquo;</p>
+          <ol>
+            <li class="try hit"><code>#send</code><span class="result">1 match</span></li>
+            <li class="try idle"><code>text button "Send order"</code><span class="result">not needed</span></li>
+            <li class="try idle"><code>form &gt; button</code><span class="result">not needed</span></li>
+          </ol>
+          <figcaption class="verdict" aria-live="off"><strong id="verdict-title">ok</strong><span id="verdict-text">The first selector still leads to exactly one button.</span></figcaption>
+        </div>
+      </div>
+      <div class="cases" role="group" aria-label="What happened to the page" hidden>
+        <button type="button" data-case="same" aria-pressed="true">Nothing changed</button>
+        <button type="button" data-case="renamed" aria-pressed="false">Button renamed</button>
+        <button type="button" data-case="covered" aria-pressed="false">Cookie banner</button>
+        <button type="button" data-case="twins" aria-pressed="false">Two of them</button>
+      </div>
+    </figure>
+  </section>
+
+  <section class="wrap section problem" aria-labelledby="problem-title">
+    <h2 id="problem-title" data-reveal>&ldquo;Element not found&rdquo; is where the work starts.</h2>
+    <p data-reveal>Pages change, so recordings break. A recorder that only tells you that something was not found leaves you comparing HTML by hand. tabrote keeps several ways to find each element, uses the first that points at exactly one, and shows its reasoning when none does.</p>
+  </section>
+
+  <section id="features" class="wrap section" aria-labelledby="features-title">
+    <div class="head" data-reveal>
+      <h2 id="features-title">What it does</h2>
+    </div>
+    <div class="bento">
+      <article class="card wide" data-reveal>
+        <h3>A debugger for clicks</h3>
+        <p>Pause before any step, look at the page, go on one step at a time. After a failure, edit the step or press <b>Choose element</b> and click the right one in the page. Then retry from there.</p>
+        <ul class="reasons">
+          <li>Another element covers it: div#cookies.</li>
+          <li>The element is disabled.</li>
+          <li>There is no option "Three". Available: One, Two.</li>
+          <li>The step is inside an iframe that was not found.</li>
+        </ul>
+      </article>
+      <article class="card" data-reveal>
+        <svg class="icon" viewBox="0 0 64 40" aria-hidden="true"><path d="M6 8h52M6 20h52M6 32h52M24 8v24"/><path class="hot" d="M6 20h52"/></svg>
+        <h3>One run per CSV row</h3>
+        <p>Write <code>{{name}}</code> in a step and pick a file. Rows that fail do not stop the rest. Results come back as CSV, with the reason next to each failed row.</p>
+      </article>
+      <article class="card" data-reveal>
+        <svg class="icon" viewBox="0 0 64 40" aria-hidden="true"><path d="M8 6h48v28H8z"/><path class="hot" d="M20 14h24v12H20z"/></svg>
+        <h3>Iframes and shadow DOM</h3>
+        <p>Records and replays inside nested iframes, also from other sites, and inside open shadow roots.</p>
+      </article>
+      <article class="card" data-reveal>
+        <svg class="icon" viewBox="0 0 64 40" aria-hidden="true"><path d="M8 32V12M22 32V12M36 32V12"/><path class="hot" d="M50 6v28M44 28l6 6 6-6"/></svg>
+        <h3>Read lists</h3>
+        <p>Click one entry while recording and tabrote reads all like it, one result row each.</p>
+      </article>
+      <article class="card" data-reveal>
+        <svg class="icon" viewBox="0 0 64 40" aria-hidden="true"><circle cx="32" cy="20" r="15"/><path class="hot" d="M32 11v9l6 4"/></svg>
+        <h3>Schedules</h3>
+        <p>Every few minutes, or at a time on chosen weekdays, while the browser is open.</p>
+      </article>
+      <article class="card full" data-reveal>
+        <div>
+          <h3>Leave whenever you want</h3>
+          <p>Workflows are plain JSON files. Or export a script that needs only the <code>playwright</code> package. The fallback selectors come along.</p>
+        </div>
+        <pre tabindex="0"><code>await page.goto("https://orders.example/new", { waitUntil: "domcontentloaded" });
+await (await find(page, [[
+  (at) =&gt; at.locator("css=#send"),
+  (at) =&gt; at.locator("button").filter({ hasText: whole("Send order") }),
+]], { timeout: 10000 })).click({ timeout: 10000 });</code></pre>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap section" aria-labelledby="how-title">
+    <div class="head" data-reveal><h2 id="how-title">Your first workflow</h2></div>
+    <ol class="steps" data-reveal>
+      <li><span class="num">1</span><h3>Record this tab</h3><p>Open the page where the task starts and press the button in the toolbar popup.</p></li>
+      <li><span class="num">2</span><h3>Do it once</h3><p>Click and type as usual. The bar at the bottom of the page counts the steps.</p></li>
+      <li><span class="num">3</span><h3>Stop and run</h3><p>The editor opens with every step. Press Run, or Debug to go step by step.</p></li>
+    </ol>
+    <div class="video" data-reveal>
+      <video controls muted playsinline preload="none" poster="poster.jpg?v=1" width="1920" height="1080" aria-label="A recording of tabrote: record a form, repair a step, run over a CSV">
+        <source src="demo.mp4?v=1" type="video/mp4">
+      </video>
+    </div>
+  </section>
+
+  <section id="automa" class="wrap section" aria-labelledby="automa-title">
+    <div class="split" data-reveal>
+      <div>
+        <h2 id="automa-title">Coming from Automa?</h2>
+        <p>Import the JSON file that Automa exports. tabrote converts one straight path of clicks, form fields, key presses, delays, text and attribute reads, scrolling, iframe switches, opening, switching and closing tabs, and loops over elements, numbers or a list written into the block.</p>
+        <p>Conditions, loops over spreadsheets or variables, custom JavaScript, Google Sheets and other blocks are not converted. You get the full list before anything is saved.</p>
+      </div>
+      <div class="glass list" aria-label="Example of an import preview">
+        <p><b>2 blocks not converted</b></p>
+        <ul>
+          <li><code>javascript-code</code> &ldquo;Clean up&rdquo; has no equivalent step</li>
+          <li><code>conditions</code> conditions are not supported</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="limits" class="wrap section" aria-labelledby="limits-title">
+    <div class="head" data-reveal>
+      <h2 id="limits-title">What stays local, and what does not work</h2>
+    </div>
+    <div class="ledger" data-reveal>
+      <div>
+        <h3>Local</h3>
+        <ul>
+          <li>Workflows and results are stored in your browser profile</li>
+          <li>The extension's own pages run under <code>connect-src 'none'</code></li>
+          <li>Its code runs only in tabs you record or replay</li>
+          <li>Passwords are not recorded; the run asks for them</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Limits</h3>
+        <ul>
+          <li>Replayed clicks and keys are script events. Some sites ignore those, and tabrote does not try to hide them</li>
+          <li>No file uploads, drag and drop, conditions or custom JavaScript</li>
+          <li>No CAPTCHA handling</li>
+          <li>Chrome and Edge only</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="wrap section" aria-labelledby="install-title">
+    <div class="head" data-reveal>
+      <h2 id="install-title">Install</h2>
+      <p>tabrote is not in the browser stores yet, so it is loaded by hand.</p>
+    </div>
+    <div class="tabs glass" data-tabs data-reveal>
+      <div class="panel" id="panel-zip">
+        <h3>Download</h3>
+        <ol>
+          <li>Download <code>tabrote-1.0.0-chrome.zip</code> from <a href="https://github.com/UjwalAKrishna/tabrote/releases/latest">GitHub Releases</a> and unpack it.</li>
+          <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code> and switch on <b>Developer mode</b>.</li>
+          <li>Press <b>Load unpacked</b> and choose the unpacked folder.</li>
+        </ol>
+      </div>
+      <div class="panel" id="panel-source">
+        <h3>From source</h3>
+        <div class="console">
+          <pre tabindex="0"><code id="snippet-source">git clone https://github.com/UjwalAKrishna/tabrote
+cd tabrote
+npm ci
+npm run build</code></pre>
+          <button type="button" class="copy" data-copy="snippet-source" aria-label="Copy the build commands">Copy</button>
+        </div>
+        <p>Then load <code>dist/extension</code> as an unpacked extension.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="wrap section narrow" aria-labelledby="faq-title">
+    <div class="head" data-reveal><h2 id="faq-title">Questions</h2></div>
+    <div data-reveal>
+      <details><summary>Why does it need access to all sites?</summary><p>A workflow can start on any site, and the browser asks for access up front. tabrote puts code only into the tabs you record or replay. You can narrow the access in the browser's extension settings.</p></details>
+      <details><summary>Where do runs happen?</summary><p>In a window of their own, with your logins. A single run leaves its window open. CSV runs and scheduled runs close it at the end.</p></details>
+      <details><summary>Do schedules work while the browser is closed?</summary><p>No. A run that came due in the meantime starts once when the browser opens again.</p></details>
+      <details><summary>Can I share a workflow?</summary><p>Yes, as a JSON file. Values marked as secret are left out. The import shows which sites a file opens. Read the steps before you run a workflow from someone else, because it acts with your logins.</p></details>
+      <details><summary>Is it related to Automa?</summary><p>No. It is a separate project written from scratch. The importer reads the files that Automa exports.</p></details>
+    </div>
+  </section>
+
+  <section class="wrap section" aria-labelledby="cta-title">
+    <div class="closing" data-reveal>
+      <h2 id="cta-title">Record something small first</h2>
+      <p>One form, one button. Then change the page and watch the debugger explain it.</p>
+      <p class="actions">
+        <a class="button primary magnetic" href="#install">Install</a>
+        <a class="button magnetic" href="https://github.com/UjwalAKrishna/tabrote#readme">Read the documentation</a>
+      </p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>tabrote is released under the <a href="https://github.com/UjwalAKrishna/tabrote/blob/main/LICENSE">MIT licence</a>.</p>
+    <ul>
+      <li><a href="https://github.com/UjwalAKrishna/tabrote">GitHub</a></li>
+      <li><a href="https://github.com/UjwalAKrishna/tabrote/releases">Releases</a></li>
+      <li><a href="https://github.com/UjwalAKrishna/tabrote/issues">Issues</a></li>
+    </ul>
+  </div>
+</footer>
+<p id="status" class="visually-hidden" role="status"></p>
+</body>
+</html>

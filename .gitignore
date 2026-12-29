@@ -18,8 +18,8 @@ test-results/
 scripts/demo/out/
 *.webm
 
-# Exported traces from local testing
-ssotrail-*.json
+# Exported workflows from local testing
+tabrote-*.json
 
 # OS files
 .DS_Store
