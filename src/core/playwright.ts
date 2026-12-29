@@ -299,13 +299,18 @@ const SCROLL = `
 async function scroll(box, x, y, by, timeout) {
   await box.evaluate(async (el, { x, y, by, timeout }) => {
     if (/^(html|body)$/.test(el.localName)) el = document.scrollingElement ?? el;
-    if (by) return el.scrollBy({ left: x, top: y, behavior: "instant" });
+    // The page hears of a scroll in the next frame. Waiting for it lets the next step see what the page did with it.
+    const heard = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (by) {
+      el.scrollBy({ left: x, top: y, behavior: "instant" });
+      return heard();
+    }
     const end = Date.now() + timeout;
     let height = 0;
     let grown = 0;
     do {
       el.scrollTo({ left: x, top: y, behavior: "instant" });
-      if (el.scrollHeight - el.clientHeight >= y) return;
+      if (el.scrollHeight - el.clientHeight >= y) return heard();
       if (el.scrollHeight !== height) grown = Date.now();
       height = el.scrollHeight;
       await new Promise((resolve) => setTimeout(resolve, 100));
