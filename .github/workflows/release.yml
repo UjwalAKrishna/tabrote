@@ -91,6 +91,8 @@ jobs:
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # The step runs outside the checkout, where gh cannot tell the repository from git.
+          GH_REPO: ${{ github.repository }}
         working-directory: ${{ runner.temp }}/dist/dist-ubuntu-latest
         run: |
           {
