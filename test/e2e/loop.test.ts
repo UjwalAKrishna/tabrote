@@ -489,7 +489,9 @@ describe("the editor", () => {
       "the step to leave the loop",
       async () => (await now())?.[3]?.type === "wait",
     );
-    assert.equal(await button("Move step 3 up").isDisabled(), true);
+    await until("the button to be redrawn", () =>
+      button("Move step 3 up").isDisabled(),
+    );
     await button("Delete step 2").click();
     await until(
       "the loop and its end to go",

@@ -251,6 +251,7 @@ describe("the editor", () => {
     await button("Continue").click();
     await until("the run to end", async () => !(await ext.session()).live);
     await button("Results").click();
+    await ui.locator("table td").first().waitFor();
     assert.deepEqual(
       await ui.locator("table").first().locator("th, td").allInnerTexts(),
       ["answer", "sent"],
